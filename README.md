@@ -12,7 +12,7 @@ Crawls international news sources, extracts structured data with bias analysis v
    ```
 2. Pull the model you want to use (must match `OLLAMA_MODEL` in `.env`):
    ```bash
-   ollama pull llama3.1:8b
+   ollama pull llama3:8b
    ```
 
 ## Quick Start
