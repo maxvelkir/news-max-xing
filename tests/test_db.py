@@ -71,6 +71,30 @@ def test_update_article_status(conn: sqlite3.Connection):
     assert row["status"] == "done"
 
 
+def test_update_article_status_with_fail_reason(conn: sqlite3.Connection):
+    row_id = insert_raw_article(conn, "https://example.com/fail", TEST_DATE, "body")
+    update_article_status(conn, row_id, "failed", fail_reason="Model returned invalid JSON")
+
+    row = conn.execute(
+        "SELECT status, fail_reason FROM raw_articles WHERE id = ?", (row_id,)
+    ).fetchone()
+    assert row["status"] == "failed"
+    assert row["fail_reason"] == "Model returned invalid JSON"
+
+
+def test_update_article_status_clears_fail_reason(conn: sqlite3.Connection):
+    """When resetting to pending, fail_reason should be cleared."""
+    row_id = insert_raw_article(conn, "https://example.com/reset", TEST_DATE, "body")
+    update_article_status(conn, row_id, "failed", fail_reason="some error")
+    update_article_status(conn, row_id, "pending")
+
+    row = conn.execute(
+        "SELECT status, fail_reason FROM raw_articles WHERE id = ?", (row_id,)
+    ).fetchone()
+    assert row["status"] == "pending"
+    assert row["fail_reason"] is None
+
+
 def test_unique_constraint_url_crawl_date(conn: sqlite3.Connection):
     insert_raw_article(conn, "https://example.com/dup", TEST_DATE, "first")
     # INSERT OR IGNORE should silently skip the duplicate — only 1 row kept
