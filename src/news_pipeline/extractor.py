@@ -56,8 +56,6 @@ ANALYSIS INSTRUCTIONS:
 
 Return EXACTLY the structured format requested."""
 
-MAX_RETRIES = 4
-
 
 def create_extractor_agent(settings: Settings) -> Agent:
     """Build a PydanticAI agent wired to the local Ollama model."""
@@ -67,7 +65,7 @@ def create_extractor_agent(settings: Settings) -> Agent:
         model=model,
         system_prompt=BIAS_RUBRIC,
         output_type=StoryDetail,
-        retries=MAX_RETRIES,
+        retries=1,
     )
 
 
@@ -98,7 +96,7 @@ async def run_extractor(settings: Settings) -> dict:
 
     console.print(
         f"[bold blue]Processing {total} pending articles "
-        f"(model={settings.ollama_model}, retries={MAX_RETRIES})…[/bold blue]"
+        f"(model={settings.ollama_model})…[/bold blue]"
     )
 
     for idx, article in enumerate(articles, 1):
@@ -131,20 +129,23 @@ async def run_extractor(settings: Settings) -> dict:
             log_extraction_result(article_id, True, bias_label=detail.bias_label.value)
 
         except UnexpectedModelBehavior as exc:
-            update_article_status(conn, article_id, "failed")
+            reason = exc.message
+            if exc.body:
+                snippet = exc.body[:300].replace("\n", " ")
+                reason += f" | model returned: {snippet}"
+            update_article_status(conn, article_id, "failed", fail_reason=reason)
             failed += 1
             console.print(f"    [red]✗ Validation failed:[/red] {exc.message}")
             if exc.body:
-                # Show a truncated snippet of what the model actually returned
-                snippet = exc.body[:300].replace("\n", " ")
-                console.print(f"      [dim]Model returned: {snippet}…[/dim]")
-            log_extraction_result(article_id, False, error=str(exc))
+                console.print(f"      [dim]Model returned: {exc.body[:300].replace(chr(10), ' ')}…[/dim]")
+            log_extraction_result(article_id, False, error=reason)
 
         except Exception as exc:
-            update_article_status(conn, article_id, "failed")
+            reason = f"{type(exc).__name__}: {exc}"
+            update_article_status(conn, article_id, "failed", fail_reason=reason)
             failed += 1
-            console.print(f"    [red]✗ Error:[/red] {type(exc).__name__}: {exc}")
-            log_extraction_result(article_id, False, error=str(exc))
+            console.print(f"    [red]✗ Error:[/red] {reason}")
+            log_extraction_result(article_id, False, error=reason)
 
     conn.close()
 

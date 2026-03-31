@@ -31,6 +31,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             raw_markdown TEXT NOT NULL,
             metadata_json TEXT,
             status TEXT NOT NULL DEFAULT 'pending',
+            fail_reason TEXT,
             created_at DATETIME NOT NULL DEFAULT (datetime('now')),
             UNIQUE(url, crawl_date)
         );
@@ -91,11 +92,11 @@ def get_pending_articles(conn: sqlite3.Connection, crawl_date: date) -> list[sql
     ).fetchall()
 
 
-def update_article_status(conn: sqlite3.Connection, article_id: int, status: str) -> None:
+def update_article_status(conn: sqlite3.Connection, article_id: int, status: str, fail_reason: str | None = None) -> None:
     """Update the processing status of a raw article."""
     conn.execute(
-        "UPDATE raw_articles SET status = ? WHERE id = ?",
-        (status, article_id),
+        "UPDATE raw_articles SET status = ?, fail_reason = ? WHERE id = ?",
+        (status, fail_reason, article_id),
     )
     conn.commit()
 
