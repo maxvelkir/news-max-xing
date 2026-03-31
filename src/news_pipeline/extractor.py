@@ -60,6 +60,7 @@ def create_extractor_agent(settings: Settings) -> Agent:
         model=model,
         system_prompt=BIAS_RUBRIC,
         output_type=StoryDetail,
+        retries=2,
     )
 
 
@@ -94,7 +95,6 @@ async def run_extractor(settings: Settings) -> dict:
         article_id = article["id"]
         url = article["url"]
         raw_markdown = article["raw_markdown"]
-        metadata = json.loads(article["metadata_json"]) if article["metadata_json"] else {}
 
         try:
             console.print(f"  [dim]Extracting:[/dim] {url}")
