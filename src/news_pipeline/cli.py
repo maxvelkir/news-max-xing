@@ -44,7 +44,7 @@ def synthesize() -> None:
     """Phase 3: Generate daily synthesis report."""
     from news_pipeline.synthesizer import synthesize as run_synthesize
     from news_pipeline.report import save_report
-    from news_pipeline.db import get_connection, init_db, get_daily_report, insert_daily_report
+    from news_pipeline.db import get_connection, init_db, get_daily_report
     from news_pipeline.models import DailyGlobalReport
 
     import json
@@ -53,8 +53,8 @@ def synthesize() -> None:
     console.print("[bold]Phase 3: Daily Synthesis[/bold]\n")
     stats = run_synthesize(settings)
 
-    if stats["articles_processed"] > 0:
-        # Fetch the report from DB and generate markdown file
+    if stats.get("articles_processed", 0) > 0 and "error" not in stats:
+        # Save the markdown report file
         conn = get_connection(settings)
         init_db(conn)
         row = get_daily_report(conn, date.today())
@@ -66,17 +66,7 @@ def synthesize() -> None:
                 source_map=json.loads(row["source_map"]),
             )
             path = save_report(report)
-            console.print(f"[green]Report saved to:[/green] {path}")
-
-            # Update the DB with the rendered markdown
-            from news_pipeline.report import render_report
-
-            rendered = render_report(report)
-            conn.execute(
-                "UPDATE daily_reports SET report_markdown = ? WHERE report_date = ?",
-                (rendered, date.today().isoformat()),
-            )
-            conn.commit()
+            console.print(f"  [green]Markdown report saved to:[/green] {path}")
         conn.close()
 
     console.print(f"\n[green]Synthesis complete:[/green] {stats}")

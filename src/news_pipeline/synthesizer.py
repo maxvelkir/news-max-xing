@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import time
 from datetime import date
 
 from pydantic_ai import Agent
@@ -30,40 +32,42 @@ console = Console()
 SYNTHESIZER_PROMPT = """\
 You are a global news synthesis expert. Given a collection of analyzed news articles \
 (each with title, core facts, bias label, and source URL), produce a comprehensive \
-daily report.
+daily report as a JSON object.
 
 Your tasks:
 1. IDENTIFY MAJOR THEMES: Group related articles into 3-8 major themes. For each theme,
    provide a neutral synthesis and note how different regions/outlets covered it.
 2. BIAS ANALYSIS: Summarize how outlets with different bias labels covered the same events.
-   Be specific — cite which outlets said what. Example: "The London move was described as
-   'strategic' by Right-leaning outlets (Source A) but 'risky' by Left-leaning sources (Source B)."
+   Be specific — cite which outlets said what.
 3. SOURCE MAP: For each major claim in your report, cite the original source URLs.
 
-Be analytical, neutral, and precise. Your audience is an informed reader who wants
-to understand global news through multiple perspectives."""
+Respond with ONLY a JSON object (no markdown fences) with these keys:
+- "report_date": today's date as "YYYY-MM-DD"
+- "major_themes": array of objects with keys: "theme", "summary", "regional_perspectives" (array of strings), "related_article_ids" (array of ints)
+- "bias_analysis": string with cross-outlet comparison
+- "source_map": object mapping claim strings to arrays of source URL strings"""
 
 MINI_SUMMARY_PROMPT = """\
-You are a news grouping expert. Given a batch of analyzed articles, identify the major
-themes and group articles accordingly. This is an intermediate step — be thorough but concise.
-Preserve all source URLs and article IDs for the final synthesis."""
+You are a news grouping expert. Given a batch of analyzed articles, identify the major \
+themes and group articles accordingly. This is an intermediate step.
+
+Respond with ONLY a JSON object (no markdown fences) with these keys:
+- "themes": array of objects with keys: "theme", "summary", "regional_perspectives" (array of strings), "related_article_ids" (array of ints)
+- "article_count": number of articles in this batch
+- "batch_index": the batch number provided"""
 
 # ---------------------------------------------------------------------------
 # Agent factory
 # ---------------------------------------------------------------------------
 
 
-def create_synthesizer_agent(
-    settings: Settings,
-    output_type: type,
-    system_prompt: str,
-) -> Agent:
-    """Create a PydanticAI Agent configured for the given output type and prompt."""
+def create_synthesizer_agent(settings: Settings, system_prompt: str) -> Agent:
+    """Create a PydanticAI Agent with text output for manual JSON parsing."""
     provider = OllamaProvider(base_url=settings.ollama_base_url)
     model = OpenAIChatModel(settings.ollama_model, provider=provider)
     return Agent(
         model=model,
-        output_type=output_type,
+        output_type=str,
         system_prompt=system_prompt,
     )
 
@@ -90,15 +94,24 @@ def _build_articles_prompt(articles: list) -> str:
     return "\n".join(parts)
 
 
+def _parse_json_response(text: str) -> dict:
+    """Parse JSON from LLM response, stripping markdown fences if present."""
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    return json.loads(cleaned)
+
+
 async def _process_batch(
     agent: Agent,
     articles: list,
     batch_index: int,
 ) -> MiniSummary:
     """Run the mini-summary agent on a single batch of articles."""
-    prompt = _build_articles_prompt(articles)
+    prompt = f"Batch {batch_index}:\n\n" + _build_articles_prompt(articles)
     result = await agent.run(prompt)
-    return result.output
+    data = _parse_json_response(result.output)
+    return MiniSummary.model_validate(data)
 
 
 # ---------------------------------------------------------------------------
@@ -119,78 +132,85 @@ async def run_synthesizer(settings: Settings) -> dict:
         console.print(
             f"[yellow]No processed articles found for {today}. Nothing to synthesize.[/yellow]"
         )
+        conn.close()
         return {"articles_processed": 0, "themes_found": 0, "batches_used": 0}
 
     console.print(
-        f"[cyan]Synthesizing {len(articles)} articles for {today}…[/cyan]"
+        f"[cyan]Synthesizing {len(articles)} articles for {today} "
+        f"(model={settings.ollama_model})…[/cyan]"
     )
 
     batches_used = 1
+    t0 = time.monotonic()
 
-    if len(articles) <= settings.batch_threshold:
-        # --- Single-pass synthesis ---
-        agent = create_synthesizer_agent(
-            settings,
-            output_type=DailyGlobalReport,
-            system_prompt=SYNTHESIZER_PROMPT,
-        )
-        prompt = _build_articles_prompt(articles)
-        result = await agent.run(prompt)
-        report: DailyGlobalReport = result.output
-    else:
-        # --- Multi-pass batched synthesis ---
-        # Phase A: produce MiniSummary per batch
-        mini_agent = create_synthesizer_agent(
-            settings,
-            output_type=MiniSummary,
-            system_prompt=MINI_SUMMARY_PROMPT,
-        )
+    try:
+        if len(articles) <= settings.batch_threshold:
+            # --- Single-pass synthesis ---
+            agent = create_synthesizer_agent(settings, system_prompt=SYNTHESIZER_PROMPT)
+            prompt = _build_articles_prompt(articles)
+            console.print("  [dim]Running single-pass synthesis…[/dim]")
+            result = await agent.run(prompt)
+            data = _parse_json_response(result.output)
+            data.setdefault("report_date", today.isoformat())
+            report = DailyGlobalReport.model_validate(data)
+        else:
+            # --- Multi-pass batched synthesis ---
+            mini_agent = create_synthesizer_agent(settings, system_prompt=MINI_SUMMARY_PROMPT)
 
-        batches = [
-            articles[i : i + settings.batch_size]
-            for i in range(0, len(articles), settings.batch_size)
-        ]
-        batches_used = len(batches)
+            batches = [
+                articles[i : i + settings.batch_size]
+                for i in range(0, len(articles), settings.batch_size)
+            ]
+            batches_used = len(batches)
 
-        console.print(
-            f"[cyan]Large article set – splitting into {batches_used} batches.[/cyan]"
-        )
-
-        mini_summaries: list[MiniSummary] = []
-        for idx, batch in enumerate(batches):
             console.print(
-                f"  [dim]Processing batch {idx + 1}/{batches_used} "
-                f"({len(batch)} articles)…[/dim]"
+                f"  [dim]Large article set – splitting into {batches_used} batches.[/dim]"
             )
-            summary = await _process_batch(mini_agent, batch, idx)
-            mini_summaries.append(summary)
 
-        # Phase B: final synthesis from mini-summaries
-        combined_parts: list[str] = []
-        for ms in mini_summaries:
-            for theme in ms.themes:
-                combined_parts.append(
-                    f"Theme: {theme.theme}\n"
-                    f"Summary: {theme.summary}\n"
-                    f"Perspectives: {'; '.join(theme.regional_perspectives)}\n"
-                    f"Article IDs: {theme.related_article_ids}\n"
-                    f"---"
+            mini_summaries: list[MiniSummary] = []
+            for idx, batch in enumerate(batches):
+                console.print(
+                    f"  [dim]Batch {idx + 1}/{batches_used} ({len(batch)} articles)…[/dim]"
                 )
-        combined_prompt = (
-            "Below are intermediate theme summaries from multiple batches. "
-            "Merge and synthesize them into a single comprehensive daily report.\n\n"
-            + "\n".join(combined_parts)
-        )
+                summary = await _process_batch(mini_agent, batch, idx)
+                mini_summaries.append(summary)
 
-        final_agent = create_synthesizer_agent(
-            settings,
-            output_type=DailyGlobalReport,
-            system_prompt=SYNTHESIZER_PROMPT,
-        )
-        result = await final_agent.run(combined_prompt)
-        report = result.output
+            # Phase B: final synthesis from mini-summaries
+            combined_parts: list[str] = []
+            for ms in mini_summaries:
+                for theme in ms.themes:
+                    combined_parts.append(
+                        f"Theme: {theme.theme}\n"
+                        f"Summary: {theme.summary}\n"
+                        f"Perspectives: {'; '.join(theme.regional_perspectives)}\n"
+                        f"Article IDs: {theme.related_article_ids}\n"
+                        f"---"
+                    )
+            combined_prompt = (
+                "Below are intermediate theme summaries from multiple batches. "
+                "Merge and synthesize them into a single comprehensive daily report.\n\n"
+                + "\n".join(combined_parts)
+            )
+
+            final_agent = create_synthesizer_agent(settings, system_prompt=SYNTHESIZER_PROMPT)
+            console.print("  [dim]Running final synthesis pass…[/dim]")
+            result = await final_agent.run(combined_prompt)
+            data = _parse_json_response(result.output)
+            data.setdefault("report_date", today.isoformat())
+            report = DailyGlobalReport.model_validate(data)
+
+    except Exception as exc:
+        elapsed = time.monotonic() - t0
+        console.print(f"  [red]✗ Synthesis failed ({elapsed:.1f}s):[/red] {type(exc).__name__}: {exc}")
+        conn.close()
+        return {"articles_processed": len(articles), "themes_found": 0, "batches_used": batches_used, "error": str(exc)}
+
+    elapsed = time.monotonic() - t0
 
     # Persist the report
+    from news_pipeline.report import render_report
+
+    report_md = render_report(report)
     insert_daily_report(
         conn,
         report_date=today,
@@ -199,15 +219,19 @@ async def run_synthesizer(settings: Settings) -> dict:
         ),
         bias_analysis=report.bias_analysis,
         source_map=json.dumps(report.source_map),
-        report_markdown=report.model_dump_json(indent=2),
+        report_markdown=report_md,
     )
+    conn.close()
 
     stats = {
         "articles_processed": len(articles),
         "themes_found": len(report.major_themes),
         "batches_used": batches_used,
     }
-    console.print(f"[green]✓ Daily report saved – {stats}[/green]")
+    console.print(
+        f"  [green]✓ Report generated ({elapsed:.1f}s) — "
+        f"{stats['themes_found']} themes from {stats['articles_processed']} articles[/green]"
+    )
     log_info("daily_report_generated", themes=len(report.major_themes), articles=len(articles))
     return stats
 
