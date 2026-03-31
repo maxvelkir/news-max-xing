@@ -7,6 +7,8 @@ import json
 from datetime import date
 
 from pydantic_ai import Agent
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.ollama import OllamaProvider
 from rich.console import Console
 
 from news_pipeline.config import Settings
@@ -52,8 +54,10 @@ Return EXACTLY the structured format requested."""
 
 def create_extractor_agent(settings: Settings) -> Agent:
     """Build a PydanticAI agent wired to the local Ollama model."""
+    provider = OllamaProvider(base_url=settings.ollama_base_url)
+    model = OpenAIChatModel(settings.ollama_model, provider=provider)
     return Agent(
-        model=f"ollama:{settings.ollama_model}",
+        model=model,
         system_prompt=BIAS_RUBRIC,
         output_type=StoryDetail,
     )

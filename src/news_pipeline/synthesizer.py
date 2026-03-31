@@ -7,6 +7,8 @@ import json
 from datetime import date
 
 from pydantic_ai import Agent
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.ollama import OllamaProvider
 from rich.console import Console
 
 from news_pipeline.config import Settings
@@ -56,9 +58,11 @@ def create_synthesizer_agent(
     output_type: type,
     system_prompt: str,
 ) -> Agent:
-    """Create a PydanticAI Agent configured for the given result type and prompt."""
+    """Create a PydanticAI Agent configured for the given output type and prompt."""
+    provider = OllamaProvider(base_url=settings.ollama_base_url)
+    model = OpenAIChatModel(settings.ollama_model, provider=provider)
     return Agent(
-        model=f"ollama:{settings.ollama_model}",
+        model=model,
         output_type=output_type,
         system_prompt=system_prompt,
     )
