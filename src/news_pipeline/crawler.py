@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import random
-from datetime import date, timezone, datetime
+import re
+from datetime import datetime, timezone
+from urllib.parse import urljoin, urlparse
 
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, CacheMode
 from rich.console import Console
@@ -26,6 +28,14 @@ USER_AGENTS = [
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 ]
 
+# URL path segments that almost never lead to articles
+_SKIP_PATTERNS = re.compile(
+    r"/(login|signup|register|subscribe|account|privacy|terms|cookie|contact|about|faq|help|search|tag|category|author|advertis|newsletter|podcast|video|live|rss|feed|print|share|comment)(/|$)",
+    re.IGNORECASE,
+)
+
+MIN_ARTICLE_WORDS = 200
+
 
 def read_sources(settings: Settings) -> list[str]:
     """Read source URLs from the sources file, skipping comments and blanks."""
@@ -40,14 +50,71 @@ def read_sources(settings: Settings) -> list[str]:
     return urls
 
 
-async def crawl_single_url(
+def _extract_article_links(result, source_url: str, max_links: int) -> list[str]:
+    """Extract plausible article links from a crawl result.
+
+    Heuristics:
+    - Same domain as source
+    - Path has at least 2 segments (e.g. /news/some-article)
+    - Not a skip-pattern URL (login, tags, etc.)
+    - Deduplicated
+    """
+    source_parsed = urlparse(source_url)
+    source_domain = source_parsed.netloc.lower()
+    seen: set[str] = set()
+    article_urls: list[str] = []
+
+    # result.links is {"internal": [...], "external": [...]}
+    internal_links = result.links.get("internal", []) if result.links else []
+
+    for link_info in internal_links:
+        href = link_info.get("href", "")
+        if not href:
+            continue
+
+        full_url = urljoin(source_url, href)
+        parsed = urlparse(full_url)
+
+        # Must be same domain
+        if parsed.netloc.lower() != source_domain:
+            continue
+
+        # Must be http(s)
+        if parsed.scheme not in ("http", "https"):
+            continue
+
+        # Normalize: strip fragment and trailing slash
+        clean_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path.rstrip('/')}"
+        if clean_url in seen or clean_url == source_url.rstrip("/"):
+            continue
+
+        # Path must have depth (at least /section/slug)
+        path_parts = [p for p in parsed.path.split("/") if p]
+        if len(path_parts) < 2:
+            continue
+
+        # Skip non-article pages
+        if _SKIP_PATTERNS.search(parsed.path):
+            continue
+
+        seen.add(clean_url)
+        article_urls.append(clean_url)
+
+        if len(article_urls) >= max_links:
+            break
+
+    return article_urls
+
+
+async def _crawl_and_store(
     crawler: AsyncWebCrawler,
     url: str,
     semaphore: asyncio.Semaphore,
     settings: Settings,
     conn,
+    label: str = "",
 ) -> bool:
-    """Crawl a single URL with rate-limiting and store the result."""
+    """Crawl a single URL with rate-limiting and store if it has enough content."""
     async with semaphore:
         delay = random.uniform(settings.crawl_delay_min, settings.crawl_delay_max)
         await asyncio.sleep(delay)
@@ -56,53 +123,126 @@ async def crawl_single_url(
             crawl_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS)
             result = await crawler.arun(url=url, config=crawl_config)
 
-            if result.success:
-                markdown = result.markdown or ""
-                word_count = len(markdown.split())
-
-                title = None
-                if result.metadata:
-                    title = result.metadata.get("title")
-
-                metadata = {
-                    "title": title,
-                    "word_count": word_count,
-                    "url": url,
-                }
-
-                today = datetime.now(timezone.utc).date()
-                insert_raw_article(
-                    conn,
-                    url=url,
-                    crawl_date=today,
-                    raw_markdown=markdown,
-                    metadata=metadata,
-                )
+            if not result.success:
                 console.print(
-                    f"  [green]✓[/green] {url}  ({word_count:,} words)"
+                    f"    [red]✗[/red] {label}{url}  (status: {result.status_code})"
                 )
-                log_crawl_result(url, True)
-                return True
+                log_crawl_result(url, False, status_code=getattr(result, "status_code", None))
+                return False
 
-            console.print(
-                f"  [red]✗[/red] {url}  (status: {result.status_code})"
+            markdown = result.markdown or ""
+            word_count = len(markdown.split())
+
+            if word_count < MIN_ARTICLE_WORDS:
+                console.print(
+                    f"    [dim]⊘ {label}{url}  (too short: {word_count} words, skipped)[/dim]"
+                )
+                return False
+
+            title = None
+            if result.metadata:
+                title = result.metadata.get("title")
+
+            metadata = {
+                "title": title,
+                "word_count": word_count,
+                "url": url,
+            }
+
+            today = datetime.now(timezone.utc).date()
+            insert_raw_article(
+                conn,
+                url=url,
+                crawl_date=today,
+                raw_markdown=markdown,
+                metadata=metadata,
             )
-            log_crawl_result(url, False, status_code=result.status_code if hasattr(result, 'status_code') else None)
-            return False
+            console.print(
+                f"    [green]✓[/green] {label}{url}  ({word_count:,} words)"
+            )
+            log_crawl_result(url, True)
+            return True
 
         except Exception as exc:  # noqa: BLE001
-            console.print(f"  [red]✗[/red] {url}  (error: {exc})")
+            console.print(f"    [red]✗[/red] {label}{url}  (error: {exc})")
             log_crawl_result(url, False, error=str(exc))
             return False
 
 
+async def crawl_source(
+    crawler: AsyncWebCrawler,
+    source_url: str,
+    semaphore: asyncio.Semaphore,
+    settings: Settings,
+    conn,
+) -> dict:
+    """Crawl a source homepage then follow up to N article links (depth 1)."""
+    console.print(f"\n  [bold]{source_url}[/bold]")
+
+    stats = {"homepage": False, "articles_found": 0, "articles_saved": 0}
+
+    # Step 1: Crawl the homepage to extract article links
+    async with semaphore:
+        delay = random.uniform(settings.crawl_delay_min, settings.crawl_delay_max)
+        await asyncio.sleep(delay)
+
+        try:
+            crawl_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS)
+            result = await crawler.arun(url=source_url, config=crawl_config)
+        except Exception as exc:
+            console.print(f"    [red]✗[/red] Homepage failed: {exc}")
+            log_crawl_result(source_url, False, error=str(exc))
+            return stats
+
+    if not result.success:
+        console.print(f"    [red]✗[/red] Homepage failed (status: {result.status_code})")
+        log_crawl_result(source_url, False, status_code=getattr(result, "status_code", None))
+        return stats
+
+    stats["homepage"] = True
+    article_links = _extract_article_links(result, source_url, settings.crawl_max_articles)
+    stats["articles_found"] = len(article_links)
+
+    if not article_links:
+        # No article links found — store the homepage itself as fallback
+        markdown = result.markdown or ""
+        word_count = len(markdown.split())
+        if word_count >= MIN_ARTICLE_WORDS:
+            today = datetime.now(timezone.utc).date()
+            title = result.metadata.get("title") if result.metadata else None
+            insert_raw_article(
+                conn,
+                url=source_url,
+                crawl_date=today,
+                raw_markdown=markdown,
+                metadata={"title": title, "word_count": word_count, "url": source_url},
+            )
+            console.print(f"    [yellow]⚠[/yellow] No article links found, stored homepage ({word_count:,} words)")
+            stats["articles_saved"] = 1
+        else:
+            console.print(f"    [yellow]⚠[/yellow] No article links found and homepage too short")
+        return stats
+
+    console.print(f"    [dim]Found {len(article_links)} article links, crawling…[/dim]")
+
+    # Step 2: Crawl each article link
+    for article_url in article_links:
+        saved = await _crawl_and_store(
+            crawler, article_url, semaphore, settings, conn, label="📄 ",
+        )
+        if saved:
+            stats["articles_saved"] += 1
+
+    return stats
+
+
 async def run_crawler(settings: Settings) -> dict:
-    """Crawl all sources and return stats."""
+    """Crawl all sources and their article pages."""
     init_logfire(settings)
     urls = read_sources(settings)
     if not urls:
         console.print("[yellow]No source URLs found.[/yellow]")
-        return {"total": 0, "success": 0, "failed": 0}
+        return {"sources": 0, "articles_saved": 0, "articles_found": 0}
 
     conn = get_connection(settings)
     init_db(conn)
@@ -116,27 +256,35 @@ async def run_crawler(settings: Settings) -> dict:
 
     console.print(
         f"[bold cyan]Crawling {len(urls)} sources "
-        f"(concurrency={settings.crawl_concurrency})…[/bold cyan]"
+        f"(concurrency={settings.crawl_concurrency}, "
+        f"max {settings.crawl_max_articles} articles/source)…[/bold cyan]"
     )
 
+    total_saved = 0
+    total_found = 0
+    sources_ok = 0
+
     async with AsyncWebCrawler(config=browser_config) as crawler:
-        tasks = [
-            crawl_single_url(crawler, url, semaphore, settings, conn)
-            for url in urls
-        ]
-        results = await asyncio.gather(*tasks)
+        for source_url in urls:
+            stats = await crawl_source(crawler, source_url, semaphore, settings, conn)
+            if stats["homepage"]:
+                sources_ok += 1
+            total_found += stats["articles_found"]
+            total_saved += stats["articles_saved"]
 
     conn.close()
 
-    success = sum(1 for r in results if r)
-    failed = len(results) - success
-
     console.print(
-        f"[bold]Done:[/bold] {success} succeeded, {failed} failed "
-        f"out of {len(results)} total."
+        f"\n[bold]Done:[/bold] {sources_ok}/{len(urls)} sources reached, "
+        f"{total_saved} articles saved (from {total_found} links found)."
     )
 
-    return {"total": len(results), "success": success, "failed": failed}
+    return {
+        "sources": len(urls),
+        "sources_ok": sources_ok,
+        "articles_found": total_found,
+        "articles_saved": total_saved,
+    }
 
 
 def crawl(settings: Settings) -> dict:
