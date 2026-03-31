@@ -1,0 +1,22 @@
+# International News Sources
+# One URL per line. Lines starting with # are comments.
+
+# English
+https://www.bbc.com/news
+https://www.reuters.com
+https://www.aljazeera.com
+
+# French
+https://www.lemonde.fr
+https://www.france24.com/fr
+
+# German
+https://www.spiegel.de
+https://www.dw.com/de
+
+# Spanish
+https://elpais.com
+https://www.bbc.com/mundo
+
+# Arabic
+https://www.aljazeera.net

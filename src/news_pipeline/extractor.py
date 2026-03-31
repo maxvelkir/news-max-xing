@@ -1,0 +1,128 @@
+"""Phase 2 – PydanticAI agent that extracts structured data from raw articles."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import date
+
+from pydantic_ai import Agent
+from rich.console import Console
+
+from news_pipeline.config import Settings
+from news_pipeline.db import (
+    get_connection,
+    get_pending_articles,
+    init_db,
+    insert_processed_article,
+    update_article_status,
+)
+from news_pipeline.models import BiasLabel, StoryDetail
+from news_pipeline.observability import init_logfire, log_extraction_result
+
+console = Console()
+
+BIAS_RUBRIC = """\
+You are a news analysis expert. Given a news article in markdown format and its source URL,
+extract structured information.
+
+BIAS RUBRIC — Classify the article's political bias using these linguistic markers:
+
+- LEFT: Emphasizes systemic inequality, uses terms like "marginalized," "corporate greed,"
+  "social justice." Frames government intervention positively. Highlights identity politics.
+- CENTER-LEFT: Acknowledges inequality but uses measured language. Supports regulation
+  with caveats. Uses "evidence-based," "progressive," "inclusive."
+- CENTER: Dry, factual reporting. Minimal adjectives. Balanced quotes from multiple sides.
+  Uses "officials say," "according to." Does not editorialize.
+- CENTER-RIGHT: Emphasizes individual responsibility, economic freedom. Uses "taxpayer,"
+  "fiscal responsibility," "market-driven." Skeptical of regulation.
+- RIGHT: Strong emphasis on tradition, national sovereignty, security. Uses "patriotic,"
+  "radical left," "freedom." Frames government intervention negatively.
+
+ANALYSIS INSTRUCTIONS:
+- Look for emotionally charged adjectives vs. dry reporting
+- Note source selection bias (who is quoted, who is not)
+- Examine framing of actors (hero/villain dynamics)
+- Consider what is emphasized vs. buried in the article
+- If the article is not in English, still analyze it in its original language but provide
+  the translated_title in English
+
+Return EXACTLY the structured format requested."""
+
+
+def create_extractor_agent(settings: Settings) -> Agent:
+    """Build a PydanticAI agent wired to the local Ollama model."""
+    return Agent(
+        model=f"ollama:{settings.ollama_model}",
+        system_prompt=BIAS_RUBRIC,
+        result_type=StoryDetail,
+    )
+
+
+async def extract_single(agent: Agent, raw_markdown: str, source_url: str) -> StoryDetail:
+    """Run the extraction agent on a single article and return structured data."""
+    user_prompt = f"Source URL: {source_url}\n\nArticle Content:\n{raw_markdown[:8000]}"
+    result = await agent.run(user_prompt)
+    return result.data
+
+
+async def run_extractor(settings: Settings) -> dict:
+    """Process all pending articles for today through the extraction agent."""
+    init_logfire(settings)
+    conn = get_connection(settings)
+    init_db(conn)
+
+    articles = get_pending_articles(conn, date.today())
+    if not articles:
+        console.print("[yellow]No pending articles to process.[/yellow]")
+        conn.close()
+        return {"total": 0, "processed": 0, "failed": 0}
+
+    agent = create_extractor_agent(settings)
+
+    total = len(articles)
+    processed = 0
+    failed = 0
+
+    console.print(f"[bold blue]Processing {total} pending articles…[/bold blue]")
+
+    for article in articles:
+        article_id = article["id"]
+        url = article["url"]
+        raw_markdown = article["raw_markdown"]
+        metadata = json.loads(article["metadata_json"]) if article["metadata_json"] else {}
+
+        try:
+            console.print(f"  [dim]Extracting:[/dim] {url}")
+            detail = await extract_single(agent, raw_markdown, url)
+
+            insert_processed_article(
+                conn,
+                raw_article_id=article_id,
+                original_language=detail.original_language,
+                translated_title=detail.translated_title,
+                core_facts=detail.core_facts,
+                bias_label=detail.bias_label.value,
+                bias_justification=detail.bias_justification,
+            )
+            update_article_status(conn, article_id, "processed")
+            processed += 1
+            console.print(f"    [green]✓[/green] {detail.translated_title} [{detail.bias_label.value}]")
+            log_extraction_result(article_id, True, bias_label=detail.bias_label.value)
+        except Exception as exc:
+            update_article_status(conn, article_id, "failed")
+            failed += 1
+            console.print(f"    [red]✗ Failed:[/red] {url} — {exc}")
+            log_extraction_result(article_id, False, error=str(exc))
+
+    conn.close()
+
+    console.print(
+        f"\n[bold]Done:[/bold] {processed} processed, {failed} failed out of {total} articles."
+    )
+    return {"total": total, "processed": processed, "failed": failed}
+
+
+def extract(settings: Settings) -> dict:
+    """Synchronous entry-point for the extraction phase."""
+    return asyncio.run(run_extractor(settings))
