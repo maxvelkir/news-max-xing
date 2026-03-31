@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import date
 
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.ollama import OllamaProvider
 from rich.console import Console
@@ -48,8 +50,13 @@ ANALYSIS INSTRUCTIONS:
 - Consider what is emphasized vs. buried in the article
 - If the article is not in English, still analyze it in its original language but provide
   the translated_title in English
+- bias_label MUST be exactly one of: "Left", "Center-Left", "Center", "Center-Right", "Right"
+- core_facts MUST be a list of 3-7 short strings
+- original_language MUST be an ISO 639-1 code (e.g. "en", "fr", "de", "es", "ar")
 
 Return EXACTLY the structured format requested."""
+
+MAX_RETRIES = 4
 
 
 def create_extractor_agent(settings: Settings) -> Agent:
@@ -60,7 +67,7 @@ def create_extractor_agent(settings: Settings) -> Agent:
         model=model,
         system_prompt=BIAS_RUBRIC,
         output_type=StoryDetail,
-        retries=2,
+        retries=MAX_RETRIES,
     )
 
 
@@ -89,16 +96,22 @@ async def run_extractor(settings: Settings) -> dict:
     processed = 0
     failed = 0
 
-    console.print(f"[bold blue]Processing {total} pending articles…[/bold blue]")
+    console.print(
+        f"[bold blue]Processing {total} pending articles "
+        f"(model={settings.ollama_model}, retries={MAX_RETRIES})…[/bold blue]"
+    )
 
-    for article in articles:
+    for idx, article in enumerate(articles, 1):
         article_id = article["id"]
         url = article["url"]
         raw_markdown = article["raw_markdown"]
+        word_count = len(raw_markdown.split())
 
         try:
-            console.print(f"  [dim]Extracting:[/dim] {url}")
+            console.print(f"  [{idx}/{total}] {url}  [dim]({word_count:,} words)[/dim]")
+            t0 = time.monotonic()
             detail = await extract_single(agent, raw_markdown, url)
+            elapsed = time.monotonic() - t0
 
             insert_processed_article(
                 conn,
@@ -111,19 +124,38 @@ async def run_extractor(settings: Settings) -> dict:
             )
             update_article_status(conn, article_id, "processed")
             processed += 1
-            console.print(f"    [green]✓[/green] {detail.translated_title} [{detail.bias_label.value}]")
+            console.print(
+                f"    [green]✓[/green] {detail.translated_title} "
+                f"[dim][{detail.bias_label.value} | {detail.original_language} | {elapsed:.1f}s][/dim]"
+            )
             log_extraction_result(article_id, True, bias_label=detail.bias_label.value)
+
+        except UnexpectedModelBehavior as exc:
+            update_article_status(conn, article_id, "failed")
+            failed += 1
+            console.print(f"    [red]✗ Validation failed:[/red] {exc.message}")
+            if exc.body:
+                # Show a truncated snippet of what the model actually returned
+                snippet = exc.body[:300].replace("\n", " ")
+                console.print(f"      [dim]Model returned: {snippet}…[/dim]")
+            log_extraction_result(article_id, False, error=str(exc))
+
         except Exception as exc:
             update_article_status(conn, article_id, "failed")
             failed += 1
-            console.print(f"    [red]✗ Failed:[/red] {url} — {exc}")
+            console.print(f"    [red]✗ Error:[/red] {type(exc).__name__}: {exc}")
             log_extraction_result(article_id, False, error=str(exc))
 
     conn.close()
 
     console.print(
-        f"\n[bold]Done:[/bold] {processed} processed, {failed} failed out of {total} articles."
+        f"\n[bold]Done:[/bold] {processed} processed, {failed} failed out of {total} total."
     )
+    if failed:
+        console.print(
+            f"[yellow]Tip: Re-run 'extract' to retry failed articles "
+            f"(reset them first with 'news-pipeline status').[/yellow]"
+        )
     return {"total": total, "processed": processed, "failed": failed}
 
 

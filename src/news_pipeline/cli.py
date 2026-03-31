@@ -109,5 +109,27 @@ def status() -> None:
     console.print(render_status_table(stats))
 
 
+@app.command()
+def retry() -> None:
+    """Reset all failed articles to pending so they can be re-extracted."""
+    from news_pipeline.db import get_connection, init_db
+
+    settings = get_settings()
+    conn = get_connection(settings)
+    init_db(conn)
+    cursor = conn.execute(
+        "UPDATE raw_articles SET status = 'pending' WHERE status = 'failed' AND crawl_date = ?",
+        (date.today().isoformat(),),
+    )
+    conn.commit()
+    count = cursor.rowcount
+    conn.close()
+
+    if count:
+        console.print(f"[green]Reset {count} failed article(s) to pending.[/green]")
+    else:
+        console.print("[yellow]No failed articles to reset.[/yellow]")
+
+
 if __name__ == "__main__":
     app()
