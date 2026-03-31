@@ -1,22 +1,179 @@
 # International News Sources
 # One URL per line. Lines starting with # are comments.
 
+# ============================================================
+# EUROPE
+# ============================================================
+
 # English
 https://www.bbc.com/news
 https://www.reuters.com
-https://www.aljazeera.com
+https://www.theguardian.com/international
 
 # French
 https://www.lemonde.fr
 https://www.france24.com/fr
+https://www.rfi.fr
 
 # German
 https://www.spiegel.de
 https://www.dw.com/de
+https://www.zeit.de
 
 # Spanish
 https://elpais.com
-https://www.bbc.com/mundo
 
-# Arabic
+# Italian
+https://www.corriere.it
+https://www.ansa.it
+
+# Dutch
+https://nos.nl
+
+# Polish
+https://tvn24.pl
+
+# Swedish
+https://www.svt.se/nyheter
+
+# ============================================================
+# NORTH AMERICA
+# ============================================================
+
+# United States
+https://www.nytimes.com
+https://www.washingtonpost.com
+https://apnews.com
+https://www.npr.org
+
+# Canada
+https://www.cbc.ca/news
+https://www.theglobeandmail.com
+
+# Mexico
+https://www.jornada.com.mx
+https://www.eluniversal.com.mx
+
+# Caribbean
+https://www.jamaicaobserver.com
+
+# ============================================================
+# SOUTH AMERICA
+# ============================================================
+
+# Brazil
+https://www.folha.uol.com.br
+https://g1.globo.com
+https://agenciabrasil.ebc.com.br
+
+# Argentina
+https://www.lanacion.com.ar
+https://www.clarin.com
+
+# Colombia
+https://www.eltiempo.com
+
+# Chile
+https://www.latercera.com
+
+# Peru
+https://elcomercio.pe
+
+# ============================================================
+# AFRICA
+# ============================================================
+
+# Pan-African / English
+https://www.africanews.com
+https://www.theafricareport.com
+
+# Nigeria
+https://punchng.com
+https://www.premiumtimesng.com
+
+# South Africa
+https://www.news24.com
+https://mg.co.za
+
+# Kenya
+https://nation.africa
+https://www.the-star.co.ke
+
+# Egypt
+https://english.ahram.org.eg
+
+# Ghana
+https://www.myjoyonline.com
+
+# ============================================================
+# ASIA
+# ============================================================
+
+# Pan-Asian / English
+https://www.scmp.com
+https://asia.nikkei.com
+
+# Japan
+https://www.asahi.com
+https://mainichi.jp/english
+
+# China
+https://www.caixin.com/
+https://www.thepaper.cn
+
+# India
+https://www.thehindu.com
+https://www.ndtv.com
+https://indianexpress.com
+
+# South Korea
+https://en.yna.co.kr
+https://www.chosun.com
+
+# Southeast Asia
+https://www.straitstimes.com
+https://www.bangkokpost.com
+https://www.channelnewsasia.com
+
+# Arabic / Middle East
+https://www.aljazeera.com
 https://www.aljazeera.net
+https://www.bbc.com/arabic
+https://english.alarabiya.net
+https://www.haaretz.com
+https://www.dailystar.com.lb
+
+# Turkish
+https://www.hurriyet.com.tr
+
+# ============================================================
+# OCEANIA
+# ============================================================
+
+# Australia
+https://www.abc.net.au/news
+https://www.smh.com.au
+https://www.theaustralian.com.au
+
+# New Zealand
+https://www.rnz.co.nz
+https://www.nzherald.co.nz
+https://www.stuff.co.nz
+
+# Pacific Islands
+https://www.rnz.co.nz/international
+
+# ============================================================
+# MULTI-LANGUAGE / GLOBAL
+# ============================================================
+
+# Spanish (global)
+https://www.bbc.com/mundo
+https://www.dw.com/es
+
+# French (global)
+https://www.france24.com/en
+https://www.tv5monde.com/informations
+
+# Russian
+https://meduza.io

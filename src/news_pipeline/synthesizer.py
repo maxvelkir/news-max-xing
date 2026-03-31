@@ -53,13 +53,13 @@ Preserve all source URLs and article IDs for the final synthesis."""
 
 def create_synthesizer_agent(
     settings: Settings,
-    result_type: type,
+    output_type: type,
     system_prompt: str,
 ) -> Agent:
     """Create a PydanticAI Agent configured for the given result type and prompt."""
     return Agent(
         model=f"ollama:{settings.ollama_model}",
-        result_type=result_type,
+        output_type=output_type,
         system_prompt=system_prompt,
     )
 
@@ -94,7 +94,7 @@ async def _process_batch(
     """Run the mini-summary agent on a single batch of articles."""
     prompt = _build_articles_prompt(articles)
     result = await agent.run(prompt)
-    return result.data
+    return result.output
 
 
 # ---------------------------------------------------------------------------
@@ -127,18 +127,18 @@ async def run_synthesizer(settings: Settings) -> dict:
         # --- Single-pass synthesis ---
         agent = create_synthesizer_agent(
             settings,
-            result_type=DailyGlobalReport,
+            output_type=DailyGlobalReport,
             system_prompt=SYNTHESIZER_PROMPT,
         )
         prompt = _build_articles_prompt(articles)
         result = await agent.run(prompt)
-        report: DailyGlobalReport = result.data
+        report: DailyGlobalReport = result.output
     else:
         # --- Multi-pass batched synthesis ---
         # Phase A: produce MiniSummary per batch
         mini_agent = create_synthesizer_agent(
             settings,
-            result_type=MiniSummary,
+            output_type=MiniSummary,
             system_prompt=MINI_SUMMARY_PROMPT,
         )
 
@@ -180,11 +180,11 @@ async def run_synthesizer(settings: Settings) -> dict:
 
         final_agent = create_synthesizer_agent(
             settings,
-            result_type=DailyGlobalReport,
+            output_type=DailyGlobalReport,
             system_prompt=SYNTHESIZER_PROMPT,
         )
         result = await final_agent.run(combined_prompt)
-        report = result.data
+        report = result.output
 
     # Persist the report
     insert_daily_report(

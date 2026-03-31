@@ -55,7 +55,7 @@ def create_extractor_agent(settings: Settings) -> Agent:
     return Agent(
         model=f"ollama:{settings.ollama_model}",
         system_prompt=BIAS_RUBRIC,
-        result_type=StoryDetail,
+        output_type=StoryDetail,
     )
 
 
@@ -63,7 +63,7 @@ async def extract_single(agent: Agent, raw_markdown: str, source_url: str) -> St
     """Run the extraction agent on a single article and return structured data."""
     user_prompt = f"Source URL: {source_url}\n\nArticle Content:\n{raw_markdown[:8000]}"
     result = await agent.run(user_prompt)
-    return result.data
+    return result.output
 
 
 async def run_extractor(settings: Settings) -> dict:

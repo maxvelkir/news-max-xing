@@ -7,11 +7,13 @@ Crawls international news sources, extracts structured data with bias analysis v
 ## Quick Start
 
 ```bash
-cp .env.example .env
+uv sync                    # Install dependencies & project
+cp .env.example .env       # Create local config
 # Edit .env with your Ollama model preference
-news-pipeline crawl        # Phase 1: Crawl sources
-news-pipeline extract      # Phase 2: Extract & analyze
-news-pipeline synthesize   # Phase 3: Daily report
-news-pipeline run          # All phases
-news-pipeline status       # Pipeline status
+
+uv run news-pipeline crawl        # Phase 1: Crawl sources
+uv run news-pipeline extract      # Phase 2: Extract & analyze
+uv run news-pipeline synthesize   # Phase 3: Daily report
+uv run news-pipeline run          # All phases
+uv run news-pipeline status       # Pipeline status
 ```
