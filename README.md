@@ -10,9 +10,9 @@ Crawls international news sources, extracts structured data with bias analysis v
    ```bash
    ollama serve
    ```
-2. Pull the model you want to use (must match `OLLAMA_MODEL` in `.env`):
+2. Pull the model you want to use (must support tool calling; default is `qwen3:8b`):
    ```bash
-   ollama pull llama3:8b
+   ollama pull qwen3:8b
    ```
 
 ## Quick Start
@@ -27,4 +27,28 @@ uv run news-pipeline extract      # Phase 2: Extract & analyze
 uv run news-pipeline synthesize   # Phase 3: Daily report
 uv run news-pipeline run          # All phases
 uv run news-pipeline status       # Pipeline status
+uv run news-pipeline retry        # Reset failed articles for re-extraction
 ```
+
+## Running Tests
+
+```bash
+uv run pytest              # Run all tests
+uv run pytest -v           # Verbose output
+uv run pytest tests/test_crawler.py  # Run a specific test file
+```
+
+## Configuration
+
+All settings are configured via environment variables (or `.env` file):
+
+| Variable | Default | Description |
+|---|---|---|
+| `OLLAMA_MODEL` | `qwen3:8b` | Ollama model to use (must support tool calling) |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API endpoint |
+| `CRAWL_MAX_ARTICLES` | `5` | Max article links to follow per source |
+| `SOURCES_FILE` | `sources.txt` | Path to newline-separated source URLs |
+| `DB_PATH` | `data/news.db` | SQLite database path |
+| `LOGFIRE_TOKEN` | *(empty)* | Optional Logfire token for observability |
+
+> **M1 Pro tip:** Run crawling and LLM extraction in separate steps to avoid Playwright and Ollama competing for RAM.
