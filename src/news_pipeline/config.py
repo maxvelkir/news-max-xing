@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     crawl_delay_max: float = 5.0
     crawl_max_articles: int = 5  # Max article links to follow per source
 
+    # Extractor
+    extract_concurrency: int = 1  # Number of parallel extraction workers
+
     # Database
     db_path: Path = Path("./data/news.db")
 

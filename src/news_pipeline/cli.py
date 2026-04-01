@@ -92,11 +92,28 @@ def synthesize(target_date: DateOption = None) -> None:
 
 @app.command()
 def run(target_date: DateOption = None) -> None:
-    """Run all 3 phases sequentially."""
+    """Run all 3 phases (crawl+extract in parallel, then synthesize)."""
+    import asyncio as _asyncio
+    from news_pipeline.crawler import run_crawler
+    from news_pipeline.extractor import run_extractor
+
+    settings = get_settings()
+    day = _resolve_date(target_date)
+
     console.print("[bold cyan]═══ News Pipeline — Full Run ═══[/bold cyan]\n")
-    crawl()
-    console.print()
-    extract(target_date=target_date)
+    console.print("[bold]Phases 1 & 2: Crawl + Extract (parallel)[/bold]\n")
+
+    async def _crawl_and_extract():
+        crawl_stats, extract_stats = await _asyncio.gather(
+            run_crawler(settings),
+            run_extractor(settings, target_date=day),
+        )
+        return crawl_stats, extract_stats
+
+    crawl_stats, extract_stats = _asyncio.run(_crawl_and_extract())
+    console.print(f"\n[green]Crawl:[/green] {crawl_stats}")
+    console.print(f"[green]Extract:[/green] {extract_stats}")
+
     console.print()
     synthesize(target_date=target_date)
     console.print("\n[bold green]═══ All phases complete ═══[/bold green]")

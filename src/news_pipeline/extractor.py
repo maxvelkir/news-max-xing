@@ -90,63 +90,84 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
         return {"total": 0, "processed": 0, "failed": 0}
 
     agent = create_extractor_agent(settings)
+    concurrency = settings.extract_concurrency
 
     total = len(articles)
     processed = 0
     failed = 0
+    db_lock = asyncio.Lock()
+    counter = {"done": 0}
 
     console.print(
         f"[bold blue]Processing {total} pending articles "
-        f"(model={settings.ollama_model})…[/bold blue]"
+        f"(model={settings.ollama_model}, workers={concurrency})…[/bold blue]"
     )
 
-    for idx, article in enumerate(articles, 1):
+    sem = asyncio.Semaphore(concurrency)
+
+    async def _process(article: dict) -> tuple[bool, str | None]:
+        """Extract a single article, returns (success, fail_reason)."""
+        nonlocal processed, failed
         article_id = article["id"]
         url = article["url"]
         raw_markdown = article["raw_markdown"]
         word_count = len(raw_markdown.split())
 
-        try:
+        async with sem:
+            async with db_lock:
+                counter["done"] += 1
+                idx = counter["done"]
             console.print(f"  [{idx}/{total}] {url}  [dim]({word_count:,} words)[/dim]")
-            t0 = time.monotonic()
-            detail = await extract_single(agent, raw_markdown, url)
-            elapsed = time.monotonic() - t0
 
-            insert_processed_article(
-                conn,
-                raw_article_id=article_id,
-                original_language=detail.original_language,
-                translated_title=detail.translated_title,
-                core_facts=detail.core_facts,
-                bias_label=detail.bias_label.value,
-                bias_justification=detail.bias_justification,
-            )
-            update_article_status(conn, article_id, "processed")
-            processed += 1
-            console.print(
-                f"    [green]✓[/green] {detail.translated_title} "
-                f"[dim][{detail.bias_label.value} | {detail.original_language} | {elapsed:.1f}s][/dim]"
-            )
-            log_extraction_result(article_id, True, bias_label=detail.bias_label.value)
+            try:
+                t0 = time.monotonic()
+                detail = await extract_single(agent, raw_markdown, url)
+                elapsed = time.monotonic() - t0
 
-        except UnexpectedModelBehavior as exc:
-            reason = exc.message
-            if exc.body:
-                snippet = exc.body[:300].replace("\n", " ")
-                reason += f" | model returned: {snippet}"
-            update_article_status(conn, article_id, "failed", fail_reason=reason)
-            failed += 1
-            console.print(f"    [red]✗ Validation failed:[/red] {exc.message}")
-            if exc.body:
-                console.print(f"      [dim]Model returned: {exc.body[:300].replace(chr(10), ' ')}…[/dim]")
-            log_extraction_result(article_id, False, error=reason)
+                async with db_lock:
+                    insert_processed_article(
+                        conn,
+                        raw_article_id=article_id,
+                        original_language=detail.original_language,
+                        translated_title=detail.translated_title,
+                        core_facts=detail.core_facts,
+                        bias_label=detail.bias_label.value,
+                        bias_justification=detail.bias_justification,
+                    )
+                    update_article_status(conn, article_id, "processed")
+                    processed += 1
 
-        except Exception as exc:
-            reason = f"{type(exc).__name__}: {exc}"
-            update_article_status(conn, article_id, "failed", fail_reason=reason)
-            failed += 1
-            console.print(f"    [red]✗ Error:[/red] {reason}")
-            log_extraction_result(article_id, False, error=reason)
+                console.print(
+                    f"    [green]✓[/green] {detail.translated_title} "
+                    f"[dim][{detail.bias_label.value} | {detail.original_language} | {elapsed:.1f}s][/dim]"
+                )
+                log_extraction_result(article_id, True, bias_label=detail.bias_label.value)
+                return True, None
+
+            except UnexpectedModelBehavior as exc:
+                reason = exc.message
+                if exc.body:
+                    snippet = exc.body[:300].replace("\n", " ")
+                    reason += f" | model returned: {snippet}"
+                async with db_lock:
+                    update_article_status(conn, article_id, "failed", fail_reason=reason)
+                    failed += 1
+                console.print(f"    [red]✗ Validation failed:[/red] {exc.message}")
+                if exc.body:
+                    console.print(f"      [dim]Model returned: {exc.body[:300].replace(chr(10), ' ')}…[/dim]")
+                log_extraction_result(article_id, False, error=reason)
+                return False, reason
+
+            except Exception as exc:
+                reason = f"{type(exc).__name__}: {exc}"
+                async with db_lock:
+                    update_article_status(conn, article_id, "failed", fail_reason=reason)
+                    failed += 1
+                console.print(f"    [red]✗ Error:[/red] {reason}")
+                log_extraction_result(article_id, False, error=reason)
+                return False, reason
+
+    await asyncio.gather(*[_process(a) for a in articles])
 
     conn.close()
 
@@ -156,7 +177,7 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
     if failed:
         console.print(
             f"[yellow]Tip: Re-run 'extract' to retry failed articles "
-            f"(reset them first with 'news-pipeline status').[/yellow]"
+            f"(reset them first with 'news-pipeline retry').[/yellow]"
         )
     return {"total": total, "processed": processed, "failed": failed}
 
