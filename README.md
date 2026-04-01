@@ -10,6 +10,10 @@ Crawls international news sources, extracts structured data with bias analysis v
    ```bash
    ollama serve
    ```
+   For parallel LLM inference (recommended when `LLM_CONCURRENCY` > 1):
+   ```bash
+   OLLAMA_NUM_PARALLEL=2 ollama serve
+   ```
 2. Pull the model you want to use (must support tool calling; default is `qwen3:8b`):
    ```bash
    ollama pull qwen3:8b
@@ -52,4 +56,4 @@ All settings are configured via environment variables (or `.env` file):
 | `DB_PATH` | `data/news.db` | SQLite database path |
 | `LOGFIRE_TOKEN` | *(empty)* | Optional Logfire token for observability |
 
-> **M1 Pro tip:** Crawl and extract run in parallel via `news-pipeline run`. Tune `LLM_CONCURRENCY` based on your available RAM (each worker loads the LLM context).
+> **M1 Pro tip:** Crawl and extract run in parallel via `news-pipeline run`. To benefit from `LLM_CONCURRENCY` > 1, you must also start Ollama with `OLLAMA_NUM_PARALLEL=2` (or higher). By default Ollama serializes requests regardless of how many your app sends. Each parallel slot uses extra memory for the KV cache (~2-4 GB depending on model/context), so monitor RAM usage when increasing.
