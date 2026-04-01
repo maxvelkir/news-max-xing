@@ -85,7 +85,7 @@ class TestRunExtractor:
         settings = MagicMock(spec=Settings)
         settings.ollama_model = "test-model"
         settings.ollama_base_url = "http://localhost:11434/v1"
-        settings.extract_concurrency = 1
+        settings.llm_concurrency = 1
 
         mock_result = MagicMock()
         mock_result.output = sample_story
@@ -115,7 +115,7 @@ class TestRunExtractor:
         settings = MagicMock(spec=Settings)
         settings.ollama_model = "test-model"
         settings.ollama_base_url = "http://localhost:11434/v1"
-        settings.extract_concurrency = 1
+        settings.llm_concurrency = 1
 
         # Wrap connection so run_extractor's close() is a no-op
         wrapper = MagicMock(wraps=db_conn)

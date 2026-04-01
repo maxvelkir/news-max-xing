@@ -149,7 +149,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
 
     console.print(
         f"[cyan]Synthesizing {len(articles)} articles for {today} "
-        f"(model={settings.ollama_model})…[/cyan]"
+        f"(model={settings.ollama_model}, workers={settings.llm_concurrency})…[/cyan]"
     )
 
     batches_used = 1
@@ -180,12 +180,18 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
             )
 
             mini_summaries: list[MiniSummary] = []
-            for idx, batch in enumerate(batches):
-                console.print(
-                    f"  [dim]Batch {idx + 1}/{batches_used} ({len(batch)} articles)…[/dim]"
-                )
-                summary = await _process_batch(mini_agent, batch, idx)
-                mini_summaries.append(summary)
+            sem = asyncio.Semaphore(settings.llm_concurrency)
+
+            async def _run_batch(idx: int, batch: list) -> MiniSummary:
+                async with sem:
+                    console.print(
+                        f"  [dim]Batch {idx + 1}/{batches_used} ({len(batch)} articles)…[/dim]"
+                    )
+                    return await _process_batch(mini_agent, batch, idx)
+
+            mini_summaries = await asyncio.gather(
+                *[_run_batch(idx, batch) for idx, batch in enumerate(batches)]
+            )
 
             # Phase B: final synthesis from mini-summaries
             combined_parts: list[str] = []

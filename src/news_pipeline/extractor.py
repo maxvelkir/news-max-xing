@@ -90,7 +90,7 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
         return {"total": 0, "processed": 0, "failed": 0}
 
     agent = create_extractor_agent(settings)
-    concurrency = settings.extract_concurrency
+    concurrency = settings.llm_concurrency
 
     total = len(articles)
     processed = 0

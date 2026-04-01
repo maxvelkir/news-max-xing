@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     crawl_max_articles: int = 5  # Max article links to follow per source
 
     # Extractor
-    extract_concurrency: int = 1  # Number of parallel extraction workers
+    llm_concurrency: int = 1  # Number of parallel LLM workers (extract + synthesize batches)
 
     # Database
     db_path: Path = Path("./data/news.db")

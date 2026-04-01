@@ -47,9 +47,9 @@ All settings are configured via environment variables (or `.env` file):
 | `OLLAMA_MODEL` | `qwen3:8b` | Ollama model to use (must support tool calling) |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API endpoint |
 | `CRAWL_MAX_ARTICLES` | `5` | Max article links to follow per source |
-| `EXTRACT_CONCURRENCY` | `1` | Number of parallel extraction workers |
+| `LLM_CONCURRENCY` | `1` | Number of parallel LLM workers (extract + synthesize) |
 | `SOURCES_FILE` | `sources.txt` | Path to newline-separated source URLs |
 | `DB_PATH` | `data/news.db` | SQLite database path |
 | `LOGFIRE_TOKEN` | *(empty)* | Optional Logfire token for observability |
 
-> **M1 Pro tip:** Crawl and extract run in parallel via `news-pipeline run`. Tune `EXTRACT_CONCURRENCY` based on your available RAM (each worker loads the LLM context).
+> **M1 Pro tip:** Crawl and extract run in parallel via `news-pipeline run`. Tune `LLM_CONCURRENCY` based on your available RAM (each worker loads the LLM context).
