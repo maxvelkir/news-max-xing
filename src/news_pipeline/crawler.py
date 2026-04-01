@@ -16,6 +16,14 @@ from news_pipeline.observability import init_logfire, log_crawl_result
 
 console = Console()
 
+# Phase tag for log output
+_TAG = "[bold magenta]\\[CRAWL][/bold magenta]"
+
+
+def _log(msg: str) -> None:
+    """Print a crawler log line with phase tag."""
+    console.print(f"{_TAG} {msg}")
+
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -124,7 +132,7 @@ async def _crawl_and_store(
             result = await crawler.arun(url=url, config=crawl_config)
 
             if not result.success:
-                console.print(
+                _log(
                     f"    [red]✗[/red] {label}{url}  (status: {result.status_code})"
                 )
                 log_crawl_result(url, False, status_code=getattr(result, "status_code", None))
@@ -134,7 +142,7 @@ async def _crawl_and_store(
             word_count = len(markdown.split())
 
             if word_count < MIN_ARTICLE_WORDS:
-                console.print(
+                _log(
                     f"    [dim]⊘ {label}{url}  (too short: {word_count} words, skipped)[/dim]"
                 )
                 return False
@@ -157,14 +165,14 @@ async def _crawl_and_store(
                 raw_markdown=markdown,
                 metadata=metadata,
             )
-            console.print(
+            _log(
                 f"    [green]✓[/green] {label}{url}  ({word_count:,} words)"
             )
             log_crawl_result(url, True)
             return True
 
         except Exception as exc:  # noqa: BLE001
-            console.print(f"    [red]✗[/red] {label}{url}  (error: {exc})")
+            _log(f"    [red]✗[/red] {label}{url}  (error: {exc})")
             log_crawl_result(url, False, error=str(exc))
             return False
 
@@ -177,7 +185,7 @@ async def crawl_source(
     conn,
 ) -> dict:
     """Crawl a source homepage then follow up to N article links (depth 1)."""
-    console.print(f"\n  [bold]{source_url}[/bold]")
+    _log(f"\n  [bold]{source_url}[/bold]")
 
     stats = {"homepage": False, "articles_found": 0, "articles_saved": 0}
 
@@ -190,12 +198,12 @@ async def crawl_source(
             crawl_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS)
             result = await crawler.arun(url=source_url, config=crawl_config)
         except Exception as exc:
-            console.print(f"    [red]✗[/red] Homepage failed: {exc}")
+            _log(f"    [red]✗[/red] Homepage failed: {exc}")
             log_crawl_result(source_url, False, error=str(exc))
             return stats
 
     if not result.success:
-        console.print(f"    [red]✗[/red] Homepage failed (status: {result.status_code})")
+        _log(f"    [red]✗[/red] Homepage failed (status: {result.status_code})")
         log_crawl_result(source_url, False, status_code=getattr(result, "status_code", None))
         return stats
 
@@ -217,13 +225,13 @@ async def crawl_source(
                 raw_markdown=markdown,
                 metadata={"title": title, "word_count": word_count, "url": source_url},
             )
-            console.print(f"    [yellow]⚠[/yellow] No article links found, stored homepage ({word_count:,} words)")
+            _log(f"    [yellow]⚠[/yellow] No article links found, stored homepage ({word_count:,} words)")
             stats["articles_saved"] = 1
         else:
-            console.print(f"    [yellow]⚠[/yellow] No article links found and homepage too short")
+            _log(f"    [yellow]⚠[/yellow] No article links found and homepage too short")
         return stats
 
-    console.print(f"    [dim]Found {len(article_links)} article links, crawling…[/dim]")
+    _log(f"    [dim]Found {len(article_links)} article links, crawling…[/dim]")
 
     # Step 2: Crawl each article link
     for article_url in article_links:
@@ -241,7 +249,7 @@ async def run_crawler(settings: Settings) -> dict:
     init_logfire(settings)
     urls = read_sources(settings)
     if not urls:
-        console.print("[yellow]No source URLs found.[/yellow]")
+        _log("[yellow]No source URLs found.[/yellow]")
         return {"sources": 0, "articles_saved": 0, "articles_found": 0}
 
     conn = get_connection(settings)
@@ -254,7 +262,7 @@ async def run_crawler(settings: Settings) -> dict:
     )
     semaphore = asyncio.Semaphore(settings.crawl_concurrency)
 
-    console.print(
+    _log(
         f"[bold cyan]Crawling {len(urls)} sources "
         f"(concurrency={settings.crawl_concurrency}, "
         f"max {settings.crawl_max_articles} articles/source)…[/bold cyan]"
@@ -274,7 +282,7 @@ async def run_crawler(settings: Settings) -> dict:
 
     conn.close()
 
-    console.print(
+    _log(
         f"\n[bold]Done:[/bold] {sources_ok}/{len(urls)} sources reached, "
         f"{total_saved} articles saved (from {total_found} links found)."
     )

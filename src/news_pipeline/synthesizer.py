@@ -25,6 +25,13 @@ from news_pipeline.observability import init_logfire, log_info
 
 console = Console()
 
+_TAG = "[bold cyan]\\[SYNTH][/bold cyan]"
+
+
+def _log(msg: str) -> None:
+    """Print a synthesizer log line with phase tag."""
+    console.print(f"{_TAG} {msg}")
+
 # ---------------------------------------------------------------------------
 # Prompts
 # ---------------------------------------------------------------------------
@@ -141,13 +148,13 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
     articles = get_processed_articles_for_date(conn, today)
 
     if not articles:
-        console.print(
+        _log(
             f"[yellow]No processed articles found for {today}. Nothing to synthesize.[/yellow]"
         )
         conn.close()
         return {"articles_processed": 0, "themes_found": 0, "batches_used": 0}
 
-    console.print(
+    _log(
         f"[cyan]Synthesizing {len(articles)} articles for {today} "
         f"(model={settings.ollama_model}, workers={settings.llm_concurrency})…[/cyan]"
     )
@@ -160,7 +167,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
             # --- Single-pass synthesis ---
             agent = create_synthesizer_agent(settings, system_prompt=SYNTHESIZER_PROMPT)
             prompt = _build_articles_prompt(articles)
-            console.print("  [dim]Running single-pass synthesis…[/dim]")
+            _log("  [dim]Running single-pass synthesis…[/dim]")
             result = await agent.run(prompt)
             data = _parse_json_response(result.output)
             data.setdefault("report_date", today.isoformat())
@@ -175,7 +182,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
             ]
             batches_used = len(batches)
 
-            console.print(
+            _log(
                 f"  [dim]Large article set – splitting into {batches_used} batches.[/dim]"
             )
 
@@ -184,7 +191,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
 
             async def _run_batch(idx: int, batch: list) -> MiniSummary:
                 async with sem:
-                    console.print(
+                    _log(
                         f"  [dim]Batch {idx + 1}/{batches_used} ({len(batch)} articles)…[/dim]"
                     )
                     return await _process_batch(mini_agent, batch, idx)
@@ -211,7 +218,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
             )
 
             final_agent = create_synthesizer_agent(settings, system_prompt=SYNTHESIZER_PROMPT)
-            console.print("  [dim]Running final synthesis pass…[/dim]")
+            _log("  [dim]Running final synthesis pass…[/dim]")
             result = await final_agent.run(combined_prompt)
             data = _parse_json_response(result.output)
             data.setdefault("report_date", today.isoformat())
@@ -219,7 +226,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
 
     except Exception as exc:
         elapsed = time.monotonic() - t0
-        console.print(f"  [red]✗ Synthesis failed ({elapsed:.1f}s):[/red] {type(exc).__name__}: {exc}")
+        _log(f"  [red]✗ Synthesis failed ({elapsed:.1f}s):[/red] {type(exc).__name__}: {exc}")
         conn.close()
         return {"articles_processed": len(articles), "themes_found": 0, "batches_used": batches_used, "error": str(exc)}
 
@@ -246,7 +253,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
         "themes_found": len(report.major_themes),
         "batches_used": batches_used,
     }
-    console.print(
+    _log(
         f"  [green]✓ Report generated ({elapsed:.1f}s) — "
         f"{stats['themes_found']} themes from {stats['articles_processed']} articles[/green]"
     )

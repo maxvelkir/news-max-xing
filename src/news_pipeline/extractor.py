@@ -26,6 +26,13 @@ from news_pipeline.observability import init_logfire, log_extraction_result
 
 console = Console()
 
+_TAG = "[bold blue]\\[LLM][/bold blue]"
+
+
+def _log(msg: str) -> None:
+    """Print an extractor log line with phase tag."""
+    console.print(f"{_TAG} {msg}")
+
 BIAS_RUBRIC = """\
 You are a news analysis expert. Given a news article in markdown format and its source URL,
 extract structured information.
@@ -85,7 +92,7 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
     day = target_date or date.today()
     articles = get_pending_articles(conn, day)
     if not articles:
-        console.print("[yellow]No pending articles to process.[/yellow]")
+        _log("[yellow]No pending articles to process.[/yellow]")
         conn.close()
         return {"total": 0, "processed": 0, "failed": 0}
 
@@ -98,7 +105,7 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
     db_lock = asyncio.Lock()
     counter = {"done": 0}
 
-    console.print(
+    _log(
         f"[bold blue]Processing {total} pending articles "
         f"(model={settings.ollama_model}, workers={concurrency})…[/bold blue]"
     )
@@ -117,7 +124,7 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
             async with db_lock:
                 counter["done"] += 1
                 idx = counter["done"]
-            console.print(f"  [{idx}/{total}] {url}  [dim]({word_count:,} words)[/dim]")
+            _log(f"  [{idx}/{total}] {url}  [dim]({word_count:,} words)[/dim]")
 
             try:
                 t0 = time.monotonic()
@@ -137,7 +144,7 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
                     update_article_status(conn, article_id, "processed")
                     processed += 1
 
-                console.print(
+                _log(
                     f"    [green]✓[/green] {detail.translated_title} "
                     f"[dim][{detail.bias_label.value} | {detail.original_language} | {elapsed:.1f}s][/dim]"
                 )
@@ -152,9 +159,9 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
                 async with db_lock:
                     update_article_status(conn, article_id, "failed", fail_reason=reason)
                     failed += 1
-                console.print(f"    [red]✗ Validation failed:[/red] {exc.message}")
+                _log(f"    [red]✗ Validation failed:[/red] {exc.message}")
                 if exc.body:
-                    console.print(f"      [dim]Model returned: {exc.body[:300].replace(chr(10), ' ')}…[/dim]")
+                    _log(f"      [dim]Model returned: {exc.body[:300].replace(chr(10), ' ')}…[/dim]")
                 log_extraction_result(article_id, False, error=reason)
                 return False, reason
 
@@ -163,7 +170,7 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
                 async with db_lock:
                     update_article_status(conn, article_id, "failed", fail_reason=reason)
                     failed += 1
-                console.print(f"    [red]✗ Error:[/red] {reason}")
+                _log(f"    [red]✗ Error:[/red] {reason}")
                 log_extraction_result(article_id, False, error=reason)
                 return False, reason
 
@@ -171,11 +178,11 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
 
     conn.close()
 
-    console.print(
+    _log(
         f"\n[bold]Done:[/bold] {processed} processed, {failed} failed out of {total} total."
     )
     if failed:
-        console.print(
+        _log(
             f"[yellow]Tip: Re-run 'extract' to retry failed articles "
             f"(reset them first with 'news-pipeline retry').[/yellow]"
         )
