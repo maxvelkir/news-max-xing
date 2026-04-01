@@ -35,6 +35,17 @@ class TestParseJsonResponse:
         with pytest.raises(json.JSONDecodeError):
             _parse_json_response("not json at all")
 
+    def test_json_with_control_characters(self):
+        """LLMs sometimes emit unescaped control chars inside strings."""
+        raw = '{"summary": "line one\nline two\ttabbed"}'
+        result = _parse_json_response(raw)
+        assert "line one" in result["summary"]
+
+    def test_json_with_null_bytes(self):
+        raw = '{"key": "val\x00ue"}'
+        result = _parse_json_response(raw)
+        assert result["key"] in ("val\x00ue", "value")  # stripped or kept
+
     def test_nested_json(self):
         raw = '```json\n{"themes": [{"name": "A"}, {"name": "B"}]}\n```'
         result = _parse_json_response(raw)

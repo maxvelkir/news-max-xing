@@ -95,11 +95,23 @@ def _build_articles_prompt(articles: list) -> str:
 
 
 def _parse_json_response(text: str) -> dict:
-    """Parse JSON from LLM response, stripping markdown fences if present."""
+    """Parse JSON from LLM response, handling common LLM quirks."""
     cleaned = text.strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+    # Retry with strict=False (allows control chars inside strings)
+    try:
+        return json.loads(cleaned, strict=False)
+    except json.JSONDecodeError:
+        pass
+    # Last resort: strip all control chars except newlines between keys,
+    # then parse with strict=False
+    sanitized = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
+    return json.loads(sanitized, strict=False)
 
 
 async def _process_batch(
