@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Annotated, Optional
 
 import typer
 from rich.console import Console
@@ -15,6 +16,22 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+
+DateOption = Annotated[
+    Optional[str],
+    typer.Option("--date", "-d", help="Target date (YYYY-MM-DD). Defaults to today."),
+]
+
+
+def _resolve_date(value: str | None) -> date:
+    """Parse a YYYY-MM-DD string or return today."""
+    if value is None:
+        return date.today()
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        console.print(f"[red]Invalid date format:[/red] {value!r}  (expected YYYY-MM-DD)")
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -29,18 +46,19 @@ def crawl() -> None:
 
 
 @app.command()
-def extract() -> None:
+def extract(target_date: DateOption = None) -> None:
     """Phase 2: Extract structured data from raw articles via LLM."""
     from news_pipeline.extractor import extract as run_extract
 
     settings = get_settings()
-    console.print("[bold]Phase 2: Structured Extraction[/bold]\n")
-    stats = run_extract(settings)
+    day = _resolve_date(target_date)
+    console.print(f"[bold]Phase 2: Structured Extraction[/bold] [dim]({day})[/dim]\n")
+    stats = run_extract(settings, target_date=day)
     console.print(f"\n[green]Extraction complete:[/green] {stats}")
 
 
 @app.command()
-def synthesize() -> None:
+def synthesize(target_date: DateOption = None) -> None:
     """Phase 3: Generate daily synthesis report."""
     from news_pipeline.synthesizer import synthesize as run_synthesize
     from news_pipeline.report import save_report
@@ -50,17 +68,17 @@ def synthesize() -> None:
     import json
 
     settings = get_settings()
-    console.print("[bold]Phase 3: Daily Synthesis[/bold]\n")
-    stats = run_synthesize(settings)
+    day = _resolve_date(target_date)
+    console.print(f"[bold]Phase 3: Daily Synthesis[/bold] [dim]({day})[/dim]\n")
+    stats = run_synthesize(settings, target_date=day)
 
     if stats.get("articles_processed", 0) > 0 and "error" not in stats:
-        # Save the markdown report file
         conn = get_connection(settings)
         init_db(conn)
-        row = get_daily_report(conn, date.today())
+        row = get_daily_report(conn, day)
         if row:
             report = DailyGlobalReport(
-                report_date=date.today(),
+                report_date=day,
                 major_themes=json.loads(row["major_themes"]),
                 bias_analysis=row["bias_analysis"],
                 source_map=json.loads(row["source_map"]),
@@ -73,52 +91,54 @@ def synthesize() -> None:
 
 
 @app.command()
-def run() -> None:
+def run(target_date: DateOption = None) -> None:
     """Run all 3 phases sequentially."""
     console.print("[bold cyan]═══ News Pipeline — Full Run ═══[/bold cyan]\n")
     crawl()
     console.print()
-    extract()
+    extract(target_date=target_date)
     console.print()
-    synthesize()
+    synthesize(target_date=target_date)
     console.print("\n[bold green]═══ All phases complete ═══[/bold green]")
 
 
 @app.command()
-def status() -> None:
-    """Show today's pipeline status."""
+def status(target_date: DateOption = None) -> None:
+    """Show pipeline status for a given date."""
     from news_pipeline.db import get_connection, init_db, get_pipeline_status
     from news_pipeline.report import render_status_table
 
     settings = get_settings()
+    day = _resolve_date(target_date)
     conn = get_connection(settings)
     init_db(conn)
-    stats = get_pipeline_status(conn, date.today())
+    stats = get_pipeline_status(conn, day)
     conn.close()
 
     console.print(render_status_table(stats))
 
 
 @app.command()
-def retry() -> None:
-    """Reset all failed articles to pending so they can be re-extracted."""
+def retry(target_date: DateOption = None) -> None:
+    """Reset failed articles to pending so they can be re-extracted."""
     from news_pipeline.db import get_connection, init_db
 
     settings = get_settings()
+    day = _resolve_date(target_date)
     conn = get_connection(settings)
     init_db(conn)
     cursor = conn.execute(
         "UPDATE raw_articles SET status = 'pending' WHERE status = 'failed' AND crawl_date = ?",
-        (date.today().isoformat(),),
+        (day.isoformat(),),
     )
     conn.commit()
     count = cursor.rowcount
     conn.close()
 
     if count:
-        console.print(f"[green]Reset {count} failed article(s) to pending.[/green]")
+        console.print(f"[green]Reset {count} failed article(s) to pending for {day}.[/green]")
     else:
-        console.print("[yellow]No failed articles to reset.[/yellow]")
+        console.print(f"[yellow]No failed articles to reset for {day}.[/yellow]")
 
 
 if __name__ == "__main__":

@@ -119,13 +119,13 @@ async def _process_batch(
 # ---------------------------------------------------------------------------
 
 
-async def run_synthesizer(settings: Settings) -> dict:
-    """Synthesize today's processed articles into a DailyGlobalReport."""
+async def run_synthesizer(settings: Settings, target_date: date | None = None) -> dict:
+    """Synthesize processed articles for the given date into a DailyGlobalReport."""
     init_logfire(settings)
     conn = get_connection(settings)
     init_db(conn)
 
-    today = date.today()
+    today = target_date or date.today()
     articles = get_processed_articles_for_date(conn, today)
 
     if not articles:
@@ -241,6 +241,6 @@ async def run_synthesizer(settings: Settings) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def synthesize(settings: Settings) -> dict:
+def synthesize(settings: Settings, target_date: date | None = None) -> dict:
     """Synchronous entry-point for the synthesizer."""
-    return asyncio.run(run_synthesizer(settings))
+    return asyncio.run(run_synthesizer(settings, target_date=target_date))

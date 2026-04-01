@@ -76,13 +76,14 @@ async def extract_single(agent: Agent, raw_markdown: str, source_url: str) -> St
     return result.output
 
 
-async def run_extractor(settings: Settings) -> dict:
-    """Process all pending articles for today through the extraction agent."""
+async def run_extractor(settings: Settings, target_date: date | None = None) -> dict:
+    """Process all pending articles for the given date through the extraction agent."""
     init_logfire(settings)
     conn = get_connection(settings)
     init_db(conn)
 
-    articles = get_pending_articles(conn, date.today())
+    day = target_date or date.today()
+    articles = get_pending_articles(conn, day)
     if not articles:
         console.print("[yellow]No pending articles to process.[/yellow]")
         conn.close()
@@ -160,6 +161,6 @@ async def run_extractor(settings: Settings) -> dict:
     return {"total": total, "processed": processed, "failed": failed}
 
 
-def extract(settings: Settings) -> dict:
+def extract(settings: Settings, target_date: date | None = None) -> dict:
     """Synchronous entry-point for the extraction phase."""
-    return asyncio.run(run_extractor(settings))
+    return asyncio.run(run_extractor(settings, target_date=target_date))
