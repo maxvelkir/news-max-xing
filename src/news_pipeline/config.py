@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     crawl_delay_min: float = 2.0
     crawl_delay_max: float = 5.0
     crawl_max_articles: int = 5  # Max article links to follow per source
+    crawl_max_sources: int = 0   # Max sources to crawl (0 = all)
 
     # Extractor
     llm_concurrency: int = 1  # Number of parallel LLM workers (extract + synthesize batches)

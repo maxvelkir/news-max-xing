@@ -51,6 +51,7 @@ All settings are configured via environment variables (or `.env` file):
 | `OLLAMA_MODEL` | `qwen3:8b` | Ollama model to use (must support tool calling) |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API endpoint |
 | `CRAWL_MAX_ARTICLES` | `5` | Max article links to follow per source |
+| `CRAWL_MAX_SOURCES` | `0` | Max sources to crawl (0 = all). Also overridable via `--limit` / `-n` |
 | `LLM_CONCURRENCY` | `1` | Number of parallel LLM workers (extract + synthesize) |
 | `SOURCES_FILE` | `sources.txt` | Path to newline-separated source URLs |
 | `DB_PATH` | `data/news.db` | SQLite database path |

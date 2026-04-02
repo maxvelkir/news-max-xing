@@ -34,12 +34,20 @@ def _resolve_date(value: str | None) -> date:
         raise typer.Exit(1)
 
 
+LimitOption = Annotated[
+    Optional[int],
+    typer.Option("--limit", "-n", help="Max sources to crawl (overrides CRAWL_MAX_SOURCES). 0 = all."),
+]
+
+
 @app.command()
-def crawl() -> None:
+def crawl(limit: LimitOption = None) -> None:
     """Phase 1: Crawl news sources and store raw markdown."""
     from news_pipeline.crawler import crawl as run_crawl
 
     settings = get_settings()
+    if limit is not None:
+        settings.crawl_max_sources = limit
     console.print("[bold]Phase 1: Stealth Crawl[/bold]\n")
     stats = run_crawl(settings)
     console.print(f"\n[green]Crawl complete:[/green] {stats}")
@@ -93,13 +101,15 @@ def synthesize(target_date: DateOption = None) -> None:
 
 
 @app.command()
-def run(target_date: DateOption = None) -> None:
+def run(target_date: DateOption = None, limit: LimitOption = None) -> None:
     """Run all 3 phases (crawl+extract in parallel, then synthesize)."""
     import asyncio as _asyncio
     from news_pipeline.crawler import run_crawler
     from news_pipeline.extractor import run_extractor
 
     settings = get_settings()
+    if limit is not None:
+        settings.crawl_max_sources = limit
     day = _resolve_date(target_date)
 
     console.print("[bold cyan]═══ News Pipeline — Full Run ═══[/bold cyan]\n")

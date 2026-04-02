@@ -252,6 +252,9 @@ async def run_crawler(settings: Settings) -> dict:
         _log("[yellow]No source URLs found.[/yellow]")
         return {"sources": 0, "articles_saved": 0, "articles_found": 0}
 
+    if settings.crawl_max_sources > 0:
+        urls = urls[: settings.crawl_max_sources]
+
     conn = get_connection(settings)
     init_db(conn)
 
