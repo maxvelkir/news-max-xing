@@ -127,9 +127,16 @@ def run(target_date: DateOption = None, limit: LimitOption = None, workers: Work
     console.print("[bold]Phases 1 & 2: Crawl + Extract (parallel)[/bold]\n")
 
     async def _crawl_and_extract():
+        crawl_done = _asyncio.Event()
+
+        async def _crawl_then_signal():
+            stats = await run_crawler(settings)
+            crawl_done.set()
+            return stats
+
         crawl_stats, extract_stats = await _asyncio.gather(
-            run_crawler(settings),
-            run_extractor(settings, target_date=day),
+            _crawl_then_signal(),
+            run_extractor(settings, target_date=day, crawl_done=crawl_done),
         )
         return crawl_stats, extract_stats
 

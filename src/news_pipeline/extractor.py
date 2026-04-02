@@ -83,38 +83,46 @@ async def extract_single(agent: Agent, raw_markdown: str, source_url: str) -> St
     return result.output
 
 
-async def run_extractor(settings: Settings, target_date: date | None = None) -> dict:
-    """Process all pending articles for the given date through the extraction agent."""
+_POLL_INTERVAL = 3  # seconds between DB polls in streaming mode
+
+
+async def run_extractor(
+    settings: Settings,
+    target_date: date | None = None,
+    *,
+    crawl_done: asyncio.Event | None = None,
+) -> dict:
+    """Process pending articles for the given date through the extraction agent.
+
+    If *crawl_done* is provided, the extractor runs in **streaming mode**: it
+    polls the DB for new pending articles until the event is set AND no more
+    pending articles remain.  Without *crawl_done* it does a single pass (the
+    original behaviour used by ``extract`` CLI command).
+    """
     init_logfire(settings)
     conn = get_connection(settings)
     init_db(conn)
 
     day = target_date or date.today()
-    articles = get_pending_articles(conn, day)
-    if not articles:
-        _log("[yellow]No pending articles to process.[/yellow]")
-        conn.close()
-        return {"total": 0, "processed": 0, "failed": 0}
-
     agent = create_extractor_agent(settings)
     concurrency = settings.llm_concurrency
+    sem = asyncio.Semaphore(concurrency)
+    db_lock = asyncio.Lock()
 
-    total = len(articles)
+    total = 0
     processed = 0
     failed = 0
-    db_lock = asyncio.Lock()
-    counter = {"done": 0}
+    seen_ids: set[int] = set()
+    active_tasks: set[asyncio.Task] = set()
 
     _log(
-        f"[bold blue]Processing {total} pending articles "
+        f"[bold blue]Waiting for articles "
         f"(model={settings.ollama_model}, workers={concurrency})…[/bold blue]"
     )
 
-    sem = asyncio.Semaphore(concurrency)
-
-    async def _process(article: dict) -> tuple[bool, str | None]:
-        """Extract a single article, returns (success, fail_reason)."""
-        nonlocal processed, failed
+    async def _process(article: dict) -> None:
+        """Extract a single article."""
+        nonlocal processed, failed, total
         article_id = article["id"]
         url = article["url"]
         raw_markdown = article["raw_markdown"]
@@ -122,9 +130,9 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
 
         async with sem:
             async with db_lock:
-                counter["done"] += 1
-                idx = counter["done"]
-            _log(f"  [{idx}/{total}] {url}  [dim]({word_count:,} words)[/dim]")
+                total += 1
+                idx = total
+            _log(f"  [{idx}] {url}  [dim]({word_count:,} words)[/dim]")
 
             try:
                 t0 = time.monotonic()
@@ -149,7 +157,6 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
                     f"[dim][{detail.bias_label.value} | {detail.original_language} | {elapsed:.1f}s][/dim]"
                 )
                 log_extraction_result(article_id, True, bias_label=detail.bias_label.value)
-                return True, None
 
             except UnexpectedModelBehavior as exc:
                 reason = exc.message
@@ -163,7 +170,6 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
                 if exc.body:
                     _log(f"      [dim]Model returned: {exc.body[:300].replace(chr(10), ' ')}…[/dim]")
                 log_extraction_result(article_id, False, error=reason)
-                return False, reason
 
             except Exception as exc:
                 reason = f"{type(exc).__name__}: {exc}"
@@ -172,9 +178,44 @@ async def run_extractor(settings: Settings, target_date: date | None = None) -> 
                     failed += 1
                 _log(f"    [red]✗ Error:[/red] {reason}")
                 log_extraction_result(article_id, False, error=reason)
-                return False, reason
 
-    await asyncio.gather(*[_process(a) for a in articles])
+    def _fetch_new_articles() -> list[dict]:
+        """Get pending articles we haven't already dispatched."""
+        rows = get_pending_articles(conn, day)
+        return [r for r in rows if r["id"] not in seen_ids]
+
+    streaming = crawl_done is not None
+
+    if streaming:
+        # Streaming mode: poll for new articles until crawl is done + queue drained
+        while True:
+            new_articles = _fetch_new_articles()
+            for article in new_articles:
+                seen_ids.add(article["id"])
+                task = asyncio.create_task(_process(article))
+                active_tasks.add(task)
+                task.add_done_callback(active_tasks.discard)
+
+            if crawl_done.is_set() and not new_articles and not active_tasks:
+                break
+
+            await asyncio.sleep(_POLL_INTERVAL)
+
+        # Wait for any stragglers
+        if active_tasks:
+            await asyncio.gather(*active_tasks)
+    else:
+        # Single-pass mode (standalone `extract` command)
+        articles = _fetch_new_articles()
+        if not articles:
+            _log("[yellow]No pending articles to process.[/yellow]")
+            conn.close()
+            return {"total": 0, "processed": 0, "failed": 0}
+
+        _log(f"[bold blue]Processing {len(articles)} pending articles…[/bold blue]")
+        for article in articles:
+            seen_ids.add(article["id"])
+        await asyncio.gather(*[_process(a) for a in articles])
 
     conn.close()
 

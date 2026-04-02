@@ -149,11 +149,14 @@ class TestRunExtractor:
         from news_pipeline.extractor import run_extractor
 
         settings = MagicMock(spec=Settings)
+        settings.llm_concurrency = 1
+        settings.ollama_model = "test-model"
 
         with (
             patch("news_pipeline.extractor.get_connection", return_value=db_conn),
             patch("news_pipeline.extractor.init_db"),
             patch("news_pipeline.extractor.init_logfire"),
+            patch("news_pipeline.extractor.create_extractor_agent"),
         ):
             stats = await run_extractor(settings)
 
