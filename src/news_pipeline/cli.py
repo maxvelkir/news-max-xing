@@ -39,6 +39,11 @@ LimitOption = Annotated[
     typer.Option("--limit", "-n", help="Max sources to crawl (overrides CRAWL_MAX_SOURCES). 0 = all."),
 ]
 
+WorkersOption = Annotated[
+    Optional[int],
+    typer.Option("--workers", "-w", help="Number of LLM workers (overrides LLM_CONCURRENCY)."),
+]
+
 
 @app.command()
 def crawl(limit: LimitOption = None) -> None:
@@ -54,11 +59,13 @@ def crawl(limit: LimitOption = None) -> None:
 
 
 @app.command()
-def extract(target_date: DateOption = None) -> None:
+def extract(target_date: DateOption = None, workers: WorkersOption = None) -> None:
     """Phase 2: Extract structured data from raw articles via LLM."""
     from news_pipeline.extractor import extract as run_extract
 
     settings = get_settings()
+    if workers is not None:
+        settings.llm_concurrency = workers
     day = _resolve_date(target_date)
     console.print(f"[bold]Phase 2: Structured Extraction[/bold] [dim]({day})[/dim]\n")
     stats = run_extract(settings, target_date=day)
@@ -66,7 +73,7 @@ def extract(target_date: DateOption = None) -> None:
 
 
 @app.command()
-def synthesize(target_date: DateOption = None) -> None:
+def synthesize(target_date: DateOption = None, workers: WorkersOption = None) -> None:
     """Phase 3: Generate daily synthesis report."""
     from news_pipeline.synthesizer import synthesize as run_synthesize
     from news_pipeline.report import save_report
@@ -76,6 +83,8 @@ def synthesize(target_date: DateOption = None) -> None:
     import json
 
     settings = get_settings()
+    if workers is not None:
+        settings.llm_concurrency = workers
     day = _resolve_date(target_date)
     console.print(f"[bold]Phase 3: Daily Synthesis[/bold] [dim]({day})[/dim]\n")
     stats = run_synthesize(settings, target_date=day)
@@ -101,7 +110,7 @@ def synthesize(target_date: DateOption = None) -> None:
 
 
 @app.command()
-def run(target_date: DateOption = None, limit: LimitOption = None) -> None:
+def run(target_date: DateOption = None, limit: LimitOption = None, workers: WorkersOption = None) -> None:
     """Run all 3 phases (crawl+extract in parallel, then synthesize)."""
     import asyncio as _asyncio
     from news_pipeline.crawler import run_crawler
@@ -110,6 +119,8 @@ def run(target_date: DateOption = None, limit: LimitOption = None) -> None:
     settings = get_settings()
     if limit is not None:
         settings.crawl_max_sources = limit
+    if workers is not None:
+        settings.llm_concurrency = workers
     day = _resolve_date(target_date)
 
     console.print("[bold cyan]═══ News Pipeline — Full Run ═══[/bold cyan]\n")
@@ -127,7 +138,7 @@ def run(target_date: DateOption = None, limit: LimitOption = None) -> None:
     console.print(f"[green]Extract:[/green] {extract_stats}")
 
     console.print()
-    synthesize(target_date=target_date)
+    synthesize(target_date=target_date, workers=workers)
     console.print("\n[bold green]═══ All phases complete ═══[/bold green]")
 
 
