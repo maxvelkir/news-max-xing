@@ -64,6 +64,7 @@ def _make_article_row(
     original_language: str = "en",
     bias_label: str = "Center",
     core_facts: list[str] | None = None,
+    bias_justification: str = "Neutral reporting with balanced sources.",
 ):
     """Create a dict that quacks like a sqlite3.Row for testing."""
     return {
@@ -73,6 +74,7 @@ def _make_article_row(
         "original_language": original_language,
         "bias_label": bias_label,
         "core_facts": json.dumps(core_facts or ["Fact one", "Fact two"]),
+        "bias_justification": bias_justification,
     }
 
 

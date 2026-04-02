@@ -59,10 +59,10 @@ def _make_article_row(
 def test_render_report_without_articles():
     md = render_report(_make_report())
 
-    assert md.startswith("# 🌍 Daily Global News Report — 2026-03-31")
-    assert "## Themes" in md
-    assert "### 1. Climate Summit" in md
-    assert "## Bias Analysis" in md
+    assert md.startswith("# 🌍 Daily Global News Briefing — 2026-03-31")
+    assert "## Today's Stories" in md
+    assert "### Climate Summit" in md
+    assert "## Across the Political Spectrum" in md
     assert "Overall balanced coverage." in md
 
 
@@ -85,7 +85,7 @@ def test_render_report_with_articles_overview():
     ]
     md = render_report(_make_report(), articles=articles)
 
-    assert "## Overview" in md
+    assert "## At a Glance" in md
     assert "**2** articles" in md
     assert "**2** languages" in md
     assert "Center" in md
@@ -104,10 +104,10 @@ def test_render_report_with_articles_theme_sources():
     report = _make_report(major_themes=[_make_theme(related_article_ids=[1, 2])])
     md = render_report(report, articles=articles)
 
-    assert "**What sources say:**" in md
-    assert "bbc.com" in md
-    assert "theguardian.com" in md
-    assert "[link](https://www.bbc.com/news/test)" in md
+    assert "📰 **Sources:**" in md
+    assert "BBC" in md
+    assert "The Guardian" in md
+    assert "https://www.bbc.com/news/test" in md
     assert "🔵" in md  # Center emoji
     assert "🟠" in md  # Center-Left emoji
 
@@ -123,10 +123,9 @@ def test_render_report_with_articles_coverage_map():
     ]
     md = render_report(_make_report(), articles=articles)
 
-    assert "## Coverage Map" in md
-    assert "| en |" in md
-    assert "| fr |" in md
-    assert "bbc.com" in md
+    assert "## Source Overview" in md
+    assert "BBC" in md
+    assert "Le Monde" in md
 
 
 def test_render_report_no_source_map_section():
@@ -146,7 +145,7 @@ def test_save_report_creates_file(tmp_path: Path):
     assert path.exists()
     assert path.name == "2026-03-31.md"
     content = path.read_text(encoding="utf-8")
-    assert "Daily Global News Report" in content
+    assert "Daily Global News Briefing" in content
 
 
 def test_save_report_with_articles(tmp_path: Path):
@@ -155,8 +154,8 @@ def test_save_report_with_articles(tmp_path: Path):
     path = save_report(report, output_dir=tmp_path, articles=articles)
 
     content = path.read_text(encoding="utf-8")
-    assert "## Overview" in content
-    assert "## Coverage Map" in content
+    assert "## At a Glance" in content
+    assert "## Source Overview" in content
 
 
 # ------------------------------------------------------------------

@@ -21,103 +21,180 @@ _BIAS_EMOJI = {
 def _domain(url: str) -> str:
     """Extract a short domain name from a URL."""
     host = urlparse(url).netloc
-    # Strip www. prefix for cleaner display
     return host.removeprefix("www.")
 
 
-def _render_overview(articles: list) -> list[str]:
-    """Render the Overview section from raw article rows."""
+def _outlet_name(url: str) -> str:
+    """Derive a human-friendly outlet name from a URL."""
+    domain = _domain(url)
+    name_map = {
+        "bbc.com": "BBC",
+        "theguardian.com": "The Guardian",
+        "lemonde.fr": "Le Monde",
+        "france24.com": "France 24",
+        "rfi.fr": "RFI",
+        "reuters.com": "Reuters",
+        "aljazeera.com": "Al Jazeera",
+        "dw.com": "DW",
+        "elpais.com": "El País",
+        "zeit.de": "Die Zeit",
+    }
+    return name_map.get(domain, domain)
+
+
+def _render_at_a_glance(articles: list) -> list[str]:
+    """Render the At a Glance section from processed article rows."""
     lines: list[str] = []
     if not articles:
         lines.append("*No article data available.*")
         lines.append("")
         return lines
 
-    # Count unique sources and languages
     domains = {_domain(a["source_url"]) for a in articles}
     languages = Counter(a["original_language"] for a in articles)
     bias_counts = Counter(a["bias_label"] for a in articles)
 
+    lang_display = ", ".join(
+        f"{lang} ({count})" for lang, count in languages.most_common()
+    )
+
     lines.append(
-        f"**{len(articles)}** articles from **{len(domains)}** sources "
-        f"across **{len(languages)}** languages"
+        f"**{len(articles)}** articles · **{len(domains)}** outlets · "
+        f"**{len(languages)}** languages ({lang_display})"
     )
     lines.append("")
-    lines.append("| Bias | Count |")
-    lines.append("|------|------:|")
+
+    # Inline bias breakdown
+    bias_parts = []
     for label in ["Left", "Center-Left", "Center", "Center-Right", "Right"]:
         count = bias_counts.get(label, 0)
         if count:
             emoji = _BIAS_EMOJI.get(label, "")
-            lines.append(f"| {emoji} {label} | {count} |")
-    lines.append("")
+            bias_parts.append(f"{emoji} {label}: {count}")
+    if bias_parts:
+        lines.append("**Political spectrum:** " + " · ".join(bias_parts))
+        lines.append("")
+
     return lines
 
 
-def _render_theme_sources(theme: ThemeObject, articles_by_id: dict) -> list[str]:
-    """Render the per-source details for a theme using real DB data."""
+def _render_theme_narrative(theme: ThemeObject, articles_by_id: dict) -> list[str]:
+    """Render a single theme as a newspaper article section."""
     lines: list[str] = []
-    matched = [articles_by_id[aid] for aid in theme.related_article_ids if aid in articles_by_id]
-    if not matched:
-        return lines
 
-    lines.append("**What sources say:**")
-    for a in matched:
-        emoji = _BIAS_EMOJI.get(a["bias_label"], "⚪")
-        domain = _domain(a["source_url"])
-        title = a["translated_title"]
-        lang = a["original_language"]
-        url = a["source_url"]
-        lines.append(
-            f"- {emoji} **{domain}** [{a['bias_label']}, {lang}]: "
-            f"\"{title}\" — [link]({url})"
-        )
+    # Theme headline
+    lines.append(f"### {theme.theme}")
     lines.append("")
+
+    # Main narrative (multi-paragraph)
+    if theme.summary:
+        # Ensure paragraph breaks render properly
+        paragraphs = theme.summary.split("\n\n")
+        for para in paragraphs:
+            cleaned = para.strip().replace("\n", " ")
+            if cleaned:
+                lines.append(cleaned)
+                lines.append("")
+
+    # Source perspectives (how each outlet covered it)
+    if theme.source_perspectives:
+        lines.append("#### How outlets covered this")
+        lines.append("")
+        for sp in theme.source_perspectives:
+            emoji = _BIAS_EMOJI.get(sp.bias_label, "⚪")
+            # Find the actual URLs for this outlet's articles
+            urls = []
+            for aid in sp.article_ids:
+                if aid in articles_by_id:
+                    urls.append(articles_by_id[aid]["source_url"])
+            url_links = ""
+            if urls:
+                link_parts = [f"[↗]({u})" for u in urls[:3]]
+                url_links = " " + " ".join(link_parts)
+            lines.append(
+                f"- {emoji} **{sp.source_name}** ({sp.bias_label}): "
+                f"{sp.perspective}{url_links}"
+            )
+        lines.append("")
+
+    # Source citations (from DB data)
+    matched = [articles_by_id[aid] for aid in theme.related_article_ids if aid in articles_by_id]
+    if matched:
+        lines.append("📰 **Sources:** ")
+        source_links = []
+        for a in matched:
+            outlet = _outlet_name(a["source_url"])
+            source_links.append(f"[{outlet}: {a['translated_title']}]({a['source_url']})")
+        lines.append(" · ".join(source_links))
+        lines.append("")
+
+    return lines
+
+
+def _render_bias_analysis(report: DailyGlobalReport) -> list[str]:
+    """Render the Bias Analysis section."""
+    lines: list[str] = []
+    if report.bias_analysis:
+        paragraphs = report.bias_analysis.split("\n\n")
+        for para in paragraphs:
+            cleaned = para.strip().replace("\n", " ")
+            if cleaned:
+                lines.append(cleaned)
+                lines.append("")
+    else:
+        lines.append("*No bias analysis available.*")
+        lines.append("")
     return lines
 
 
 def _render_coverage_map(articles: list) -> list[str]:
-    """Render the Coverage Map section from article rows."""
+    """Render the Coverage Map — which outlets covered what, grouped by language."""
     lines: list[str] = []
     if not articles:
         return lines
 
-    # Group by language
-    lang_articles: dict[str, list] = {}
+    # Group by outlet
+    outlet_data: dict[str, dict] = {}
     for a in articles:
-        lang_articles.setdefault(a["original_language"], []).append(a)
+        domain = _domain(a["source_url"])
+        name = _outlet_name(a["source_url"])
+        if domain not in outlet_data:
+            outlet_data[domain] = {
+                "name": name,
+                "articles": 0,
+                "languages": set(),
+                "bias_labels": Counter(),
+            }
+        outlet_data[domain]["articles"] += 1
+        outlet_data[domain]["languages"].add(a["original_language"])
+        outlet_data[domain]["bias_labels"][a["bias_label"]] += 1
 
-    lines.append("| Language | Articles | Top Sources |")
-    lines.append("|----------|--------:|-------------|")
+    lines.append("| Outlet | Articles | Language | Bias Profile |")
+    lines.append("|--------|--------:|----------|--------------|")
 
-    for lang, arts in sorted(lang_articles.items(), key=lambda x: -len(x[1])):
-        count = len(arts)
-        # Count articles per domain
-        domain_counts = Counter(_domain(a["source_url"]) for a in arts)
-        top = ", ".join(f"{d} ({c})" for d, c in domain_counts.most_common(4))
-        lines.append(f"| {lang} | {count} | {top} |")
+    for _domain_key, data in sorted(outlet_data.items(), key=lambda x: -x[1]["articles"]):
+        langs = ", ".join(sorted(data["languages"]))
+        bias_profile = ", ".join(
+            f"{_BIAS_EMOJI.get(label, '')} {label}"
+            for label, _ in data["bias_labels"].most_common()
+        )
+        lines.append(f"| {data['name']} | {data['articles']} | {langs} | {bias_profile} |")
 
     lines.append("")
     return lines
 
 
 def render_report(report: DailyGlobalReport, articles: list | None = None) -> str:
-    """Render a DailyGlobalReport as formatted Markdown.
-
-    Args:
-        report: The synthesized report from the LLM.
-        articles: Optional list of sqlite3.Row objects with processed article data.
-                  When provided, enables per-source details, overview stats, and coverage map.
-    """
+    """Render a DailyGlobalReport as a newspaper-style Markdown document."""
     lines: list[str] = []
-    lines.append(f"# 🌍 Daily Global News Report — {report.report_date.isoformat()}")
+    lines.append(f"# 🌍 Daily Global News Briefing — {report.report_date.isoformat()}")
     lines.append("")
 
-    # --- Overview ---
+    # --- At a Glance ---
     if articles:
-        lines.append("## Overview")
+        lines.append("## At a Glance")
         lines.append("")
-        lines.extend(_render_overview(articles))
+        lines.extend(_render_at_a_glance(articles))
 
     # Build article lookup by ID
     articles_by_id: dict[int, dict] = {}
@@ -125,46 +202,38 @@ def render_report(report: DailyGlobalReport, articles: list | None = None) -> st
         for a in articles:
             articles_by_id[a["id"]] = a
 
-    # --- Major Themes ---
-    lines.append("## Themes")
-    lines.append("")
-
+    # --- Themes as newspaper sections ---
     if not report.major_themes:
+        lines.append("## Today's Stories")
+        lines.append("")
         lines.append("*No major themes identified for this date.*")
         lines.append("")
     else:
-        for idx, theme in enumerate(report.major_themes, start=1):
-            lines.append(f"### {idx}. {theme.theme}")
-            lines.append("")
-            lines.append(f"{theme.summary}")
-            lines.append("")
-            if theme.regional_perspectives:
-                lines.append("**Regional perspectives:** " + " · ".join(theme.regional_perspectives))
-                lines.append("")
-            # Per-source details from DB
-            if articles_by_id:
-                lines.extend(_render_theme_sources(theme, articles_by_id))
+        lines.append("## Today's Stories")
+        lines.append("")
+        for theme in report.major_themes:
+            lines.extend(_render_theme_narrative(theme, articles_by_id))
             lines.append("---")
             lines.append("")
 
     # --- Bias Analysis ---
-    lines.append("## Bias Analysis")
+    lines.append("## Across the Political Spectrum")
     lines.append("")
-    if report.bias_analysis:
-        lines.append(report.bias_analysis)
-    else:
-        lines.append("*No bias analysis available.*")
-    lines.append("")
+    lines.extend(_render_bias_analysis(report))
 
     # --- Coverage Map ---
     if articles:
-        lines.append("## Coverage Map")
+        lines.append("## Source Overview")
         lines.append("")
         lines.extend(_render_coverage_map(articles))
 
     # --- Footer ---
     lines.append("---")
-    lines.append(f"*Generated by News Pipeline on {datetime.now().strftime('%Y-%m-%d %H:%M')}*")
+    lines.append(
+        f"*Generated by News Pipeline on {datetime.now().strftime('%Y-%m-%d %H:%M')} · "
+        f"{len(report.major_themes)} stories · "
+        f"{len(articles) if articles else '?'} sources analyzed*"
+    )
     lines.append("")
 
     return "\n".join(lines)

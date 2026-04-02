@@ -37,29 +37,53 @@ def _log(msg: str) -> None:
 # ---------------------------------------------------------------------------
 
 SYNTHESIZER_PROMPT = """\
-You are a global news synthesis expert. Given a collection of analyzed news articles \
-(each with an ID, title, core facts, bias label, and source URL), produce a comprehensive \
-daily report as a JSON object.
+You are a veteran international news editor writing a daily briefing for an informed audience. \
+Given a collection of analyzed news articles (each with an ID, title, core facts, bias label, \
+bias justification, and source URL), produce a comprehensive daily report as a JSON object.
+
+WRITING STYLE:
+- Write like a quality broadsheet newspaper: factual, detailed, and objective.
+- Each theme's summary should be 3-5 SUBSTANTIAL paragraphs that weave together facts from \
+  multiple sources into a coherent narrative.
+- Attribute specific claims to their sources inline: "According to BBC...", "Le Monde reports...", \
+  "As The Guardian notes..."
+- Include concrete details: names, numbers, dates, quotes from the articles' core facts.
+- Present contrasting viewpoints side by side without editorializing.
+- When sources disagree or frame events differently, describe both framings neutrally.
 
 Your tasks:
-1. IDENTIFY MAJOR THEMES: Group related articles into 3-8 major themes. For each theme,
-   provide a neutral synthesis and note how different regions/outlets covered it.
-   Use the article IDs (the [N] numbers) in related_article_ids so we can link back to sources.
-2. BIAS ANALYSIS: Summarize how outlets with different bias labels covered the same events.
-   Be specific — reference outlet names and their bias labels (e.g., "BBC [Center] reports X,
-   while The Guardian [Center-Left] frames it as Y").
+1. IDENTIFY MAJOR THEMES: Group related articles into 3-8 major themes.
+   For each theme, write a HEADLINE (newspaper-style, not a category label) and a detailed \
+   multi-paragraph SUMMARY that reads like a newspaper article.
+   Also provide source_perspectives: for each outlet covering this theme, note their name, \
+   bias label, and 1-2 sentences on what they specifically emphasized or how they framed it.
+2. BIAS ANALYSIS: Write 2-3 paragraphs analyzing how outlets with different bias labels \
+   covered the same events. Be specific — reference outlet names, their bias labels, and \
+   concrete examples of differing framing, word choice, or emphasis.
 
 Respond with ONLY a JSON object (no markdown fences) with these keys:
 - "report_date": today's date as "YYYY-MM-DD"
-- "major_themes": array of objects with keys: "theme", "summary", "regional_perspectives" (array of strings), "related_article_ids" (array of ints matching the Article [N] IDs)
-- "bias_analysis": string with cross-outlet comparison referencing specific outlets and bias labels"""
+- "major_themes": array of objects with keys:
+    - "theme": newspaper headline string
+    - "summary": multi-paragraph narrative string (use \\n\\n between paragraphs)
+    - "source_perspectives": array of {"source_name": str, "bias_label": str, "perspective": str, "article_ids": [int]}
+    - "related_article_ids": array of ints matching Article [N] IDs
+- "bias_analysis": multi-paragraph string analyzing cross-outlet coverage differences"""
 
 MINI_SUMMARY_PROMPT = """\
 You are a news grouping expert. Given a batch of analyzed articles, identify the major \
-themes and group articles accordingly. This is an intermediate step.
+themes and group articles accordingly. This is an intermediate step — be thorough.
+
+For each theme, write a detailed 2-3 paragraph summary weaving together the core facts \
+from the articles. Attribute claims to their sources. Note how different outlets frame \
+the same events.
 
 Respond with ONLY a JSON object (no markdown fences) with these keys:
-- "themes": array of objects with keys: "theme", "summary", "regional_perspectives" (array of strings), "related_article_ids" (array of ints)
+- "themes": array of objects with keys:
+    - "theme": headline string
+    - "summary": detailed multi-paragraph summary string
+    - "source_perspectives": array of {"source_name": str, "bias_label": str, "perspective": str, "article_ids": [int]}
+    - "related_article_ids": array of ints
 - "article_count": number of articles in this batch
 - "batch_index": the batch number provided"""
 
@@ -89,13 +113,14 @@ def _build_articles_prompt(articles: list) -> str:
     parts: list[str] = []
     for article in articles:
         facts = json.loads(article["core_facts"])
-        facts_str = "\n".join(f"- {fact}" for fact in facts)
+        facts_str = "\n".join(f"  - {fact}" for fact in facts)
         parts.append(
             f"Article [{article['id']}]: {article['translated_title']}\n"
             f"Source: {article['source_url']}\n"
             f"Language: {article['original_language']}\n"
             f"Bias: {article['bias_label']}\n"
-            f"Facts:\n{facts_str}\n"
+            f"Bias justification: {article['bias_justification']}\n"
+            f"Key facts:\n{facts_str}\n"
             f"---"
         )
     return "\n".join(parts)
@@ -204,16 +229,30 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
             combined_parts: list[str] = []
             for ms in mini_summaries:
                 for theme in ms.themes:
+                    perspectives_str = ""
+                    if theme.source_perspectives:
+                        persp_lines = []
+                        for sp in theme.source_perspectives:
+                            persp_lines.append(
+                                f"  - {sp.source_name} [{sp.bias_label}]: {sp.perspective}"
+                            )
+                        perspectives_str = "\nSource perspectives:\n" + "\n".join(persp_lines)
+                    elif theme.regional_perspectives:
+                        perspectives_str = (
+                            "\nRegional perspectives: " + "; ".join(theme.regional_perspectives)
+                        )
                     combined_parts.append(
                         f"Theme: {theme.theme}\n"
                         f"Summary: {theme.summary}\n"
-                        f"Perspectives: {'; '.join(theme.regional_perspectives)}\n"
+                        f"{perspectives_str}\n"
                         f"Article IDs: {theme.related_article_ids}\n"
                         f"---"
                     )
             combined_prompt = (
                 "Below are intermediate theme summaries from multiple batches. "
-                "Merge and synthesize them into a single comprehensive daily report.\n\n"
+                "Merge overlapping themes, preserve source attributions and details, "
+                "and produce a single comprehensive daily report with rich multi-paragraph "
+                "narratives for each theme.\n\n"
                 + "\n".join(combined_parts)
             )
 
