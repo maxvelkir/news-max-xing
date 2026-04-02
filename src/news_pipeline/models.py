@@ -42,10 +42,12 @@ class ThemeObject(BaseModel):
     theme: str = Field(description="Theme name (e.g., 'EU Climate Policy')")
     summary: str = Field(description="2-3 sentence synthesis of the theme")
     regional_perspectives: list[str] = Field(
-        description="How different regions/outlets covered this theme"
+        default_factory=list,
+        description="How different regions/outlets covered this theme",
     )
     related_article_ids: list[int] = Field(
-        description="IDs of processed articles related to this theme"
+        default_factory=list,
+        description="IDs of processed articles related to this theme",
     )
 
 
@@ -60,7 +62,8 @@ class DailyGlobalReport(BaseModel):
         description="Cross-outlet bias comparison summarizing how different outlets covered the same events"
     )
     source_map: dict[str, list[str]] = Field(
-        description="Mapping of specific claims to their source URLs"
+        default_factory=dict,
+        description="Mapping of specific claims to their source URLs",
     )
 
 
@@ -68,5 +71,5 @@ class MiniSummary(BaseModel):
     """Intermediate summary used when batching large article sets."""
 
     themes: list[ThemeObject]
-    article_count: int
-    batch_index: int
+    article_count: int = 0
+    batch_index: int = 0
