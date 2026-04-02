@@ -141,6 +141,20 @@ def get_processed_articles_for_date(conn: sqlite3.Connection, target_date: date)
     ).fetchall()
 
 
+def get_processed_articles_by_ids(conn: sqlite3.Connection, ids: list[int]) -> list[sqlite3.Row]:
+    """Get processed articles by their IDs, with source URLs."""
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    return conn.execute(
+        f"""SELECT p.*, r.url as source_url
+            FROM processed_articles p
+            JOIN raw_articles r ON p.raw_article_id = r.id
+            WHERE p.id IN ({placeholders})""",
+        ids,
+    ).fetchall()
+
+
 # --- daily_reports CRUD ---
 
 def insert_daily_report(

@@ -9,6 +9,7 @@ import pytest
 
 from news_pipeline.db import (
     get_pending_articles,
+    get_processed_articles_by_ids,
     init_db,
     insert_daily_report,
     insert_processed_article,
@@ -126,6 +127,26 @@ def test_insert_and_get_processed_articles(conn: sqlite3.Connection):
     assert len(articles) == 1
     assert articles[0]["translated_title"] == "Test Title"
     assert articles[0]["source_url"] == "https://example.com/proc"
+
+
+def test_get_processed_articles_by_ids(conn: sqlite3.Connection):
+    raw_id = insert_raw_article(conn, "https://example.com/byid", TEST_DATE, "md")
+    proc_id = insert_processed_article(
+        conn, raw_article_id=raw_id, original_language="en",
+        translated_title="By ID", core_facts=["f"], bias_label="Center",
+        bias_justification="ok",
+    )
+
+    results = get_processed_articles_by_ids(conn, [proc_id])
+    assert len(results) == 1
+    assert results[0]["translated_title"] == "By ID"
+    assert results[0]["source_url"] == "https://example.com/byid"
+
+    # Empty list returns empty
+    assert get_processed_articles_by_ids(conn, []) == []
+
+    # Non-existent ID returns empty
+    assert get_processed_articles_by_ids(conn, [9999]) == []
 
 
 # ------------------------------------------------------------------

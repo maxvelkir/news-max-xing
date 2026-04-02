@@ -62,7 +62,7 @@ def synthesize(target_date: DateOption = None) -> None:
     """Phase 3: Generate daily synthesis report."""
     from news_pipeline.synthesizer import synthesize as run_synthesize
     from news_pipeline.report import save_report
-    from news_pipeline.db import get_connection, init_db, get_daily_report
+    from news_pipeline.db import get_connection, init_db, get_daily_report, get_processed_articles_for_date
     from news_pipeline.models import DailyGlobalReport
 
     import json
@@ -83,7 +83,9 @@ def synthesize(target_date: DateOption = None) -> None:
                 bias_analysis=row["bias_analysis"],
                 source_map=json.loads(row["source_map"]),
             )
-            path = save_report(report)
+            # Fetch article data for rich report rendering
+            articles = get_processed_articles_for_date(conn, day)
+            path = save_report(report, articles=articles)
             console.print(f"  [green]Markdown report saved to:[/green] {path}")
         conn.close()
 

@@ -38,21 +38,21 @@ def _log(msg: str) -> None:
 
 SYNTHESIZER_PROMPT = """\
 You are a global news synthesis expert. Given a collection of analyzed news articles \
-(each with title, core facts, bias label, and source URL), produce a comprehensive \
+(each with an ID, title, core facts, bias label, and source URL), produce a comprehensive \
 daily report as a JSON object.
 
 Your tasks:
 1. IDENTIFY MAJOR THEMES: Group related articles into 3-8 major themes. For each theme,
    provide a neutral synthesis and note how different regions/outlets covered it.
+   Use the article IDs (the [N] numbers) in related_article_ids so we can link back to sources.
 2. BIAS ANALYSIS: Summarize how outlets with different bias labels covered the same events.
-   Be specific — cite which outlets said what.
-3. SOURCE MAP: For each major claim in your report, cite the original source URLs.
+   Be specific — reference outlet names and their bias labels (e.g., "BBC [Center] reports X,
+   while The Guardian [Center-Left] frames it as Y").
 
 Respond with ONLY a JSON object (no markdown fences) with these keys:
 - "report_date": today's date as "YYYY-MM-DD"
-- "major_themes": array of objects with keys: "theme", "summary", "regional_perspectives" (array of strings), "related_article_ids" (array of ints)
-- "bias_analysis": string with cross-outlet comparison
-- "source_map": object mapping claim strings to arrays of source URL strings"""
+- "major_themes": array of objects with keys: "theme", "summary", "regional_perspectives" (array of strings), "related_article_ids" (array of ints matching the Article [N] IDs)
+- "bias_analysis": string with cross-outlet comparison referencing specific outlets and bias labels"""
 
 MINI_SUMMARY_PROMPT = """\
 You are a news grouping expert. Given a batch of analyzed articles, identify the major \
