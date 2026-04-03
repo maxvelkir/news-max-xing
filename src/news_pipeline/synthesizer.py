@@ -72,18 +72,15 @@ Respond with ONLY a JSON object (no markdown fences) with these keys:
 
 MINI_SUMMARY_PROMPT = """\
 You are a news grouping expert. Given a batch of analyzed articles, identify the major \
-themes and group articles accordingly. This is an intermediate step — be thorough.
+themes and group articles accordingly. This is an intermediate step — keep it concise.
 
-For each theme, write a detailed 2-3 paragraph summary weaving together the core facts \
-from the articles. Attribute claims to their sources. Note how different outlets frame \
-the same events.
+For each theme, write a 2-3 sentence summary noting the key facts and which outlets covered it.
 
 Respond with ONLY a JSON object (no markdown fences) with these keys:
-- "themes": array of objects with keys:
-    - "theme": headline string
-    - "summary": detailed multi-paragraph summary string
-    - "source_perspectives": array of {"source_name": str, "bias_label": str, "perspective": str, "article_ids": [int]}
-    - "related_article_ids": array of ints
+- "themes": array of objects, each with:
+    - "theme": short headline string
+    - "summary": 2-3 sentence summary string
+    - "related_article_ids": array of article ID ints from this batch
 - "article_count": number of articles in this batch
 - "batch_index": the batch number provided"""
 
@@ -108,21 +105,26 @@ def create_synthesizer_agent(settings: Settings, system_prompt: str) -> Agent:
 # ---------------------------------------------------------------------------
 
 
-def _build_articles_prompt(articles: list) -> str:
-    """Format a list of sqlite3.Row objects into a prompt string."""
+def _build_articles_prompt(articles: list, *, verbose: bool = False) -> str:
+    """Format a list of sqlite3.Row objects into a prompt string.
+
+    When *verbose* is True, include bias_justification (used for the final
+    synthesis pass).  Batch prompts use verbose=False to keep token count low.
+    """
     parts: list[str] = []
     for article in articles:
         facts = json.loads(article["core_facts"])
         facts_str = "\n".join(f"  - {fact}" for fact in facts)
-        parts.append(
+        block = (
             f"Article [{article['id']}]: {article['translated_title']}\n"
             f"Source: {article['source_url']}\n"
             f"Language: {article['original_language']}\n"
             f"Bias: {article['bias_label']}\n"
-            f"Bias justification: {article['bias_justification']}\n"
-            f"Key facts:\n{facts_str}\n"
-            f"---"
         )
+        if verbose and article.get("bias_justification"):
+            block += f"Bias justification: {article['bias_justification']}\n"
+        block += f"Key facts:\n{facts_str}\n---"
+        parts.append(block)
     return "\n".join(parts)
 
 
@@ -143,6 +145,9 @@ def _repair_json(text: str) -> str:
     s = re.sub(r",\s*([}\]])", r"\1", s)
     # Strip control characters (except \n \r \t which are valid-ish)
     s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
+    # Fix missing colon between "key" and "value" → "key": "value"
+    s = re.sub(r'"(\s*)\n(\s*)"', r'"\1\n\2"', s)  # preserve structure first
+    s = re.sub(r'"\s+"(?=[^:])', '": "', s)  # "key" "value" → "key": "value"
     # Fix unquoted keys: word followed by colon at start of line or after { or ,
     s = re.sub(r'(?<=[{,\n])\s*(\w+)\s*:', r' "\1":', s)
     return s
@@ -244,7 +249,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
         if len(articles) <= settings.batch_threshold:
             # --- Single-pass synthesis ---
             agent = create_synthesizer_agent(settings, system_prompt=SYNTHESIZER_PROMPT)
-            prompt = _build_articles_prompt(articles)
+            prompt = _build_articles_prompt(articles, verbose=True)
             _log("  [dim]Running single-pass synthesis…[/dim]")
             data = await _run_with_retry(agent, prompt, label="Single-pass")
             data.setdefault("report_date", today.isoformat())
