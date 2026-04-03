@@ -126,24 +126,78 @@ def _build_articles_prompt(articles: list) -> str:
     return "\n".join(parts)
 
 
+def _extract_json_object(text: str) -> str:
+    """Extract the outermost JSON object from text, ignoring preamble/postscript."""
+    # Find the first { and last } to extract the JSON body
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return text.strip()
+    return text[start : end + 1]
+
+
+def _repair_json(text: str) -> str:
+    """Attempt common structural repairs on broken LLM JSON."""
+    s = text
+    # Remove trailing commas before } or ]
+    s = re.sub(r",\s*([}\]])", r"\1", s)
+    # Strip control characters (except \n \r \t which are valid-ish)
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
+    # Fix unquoted keys: word followed by colon at start of line or after { or ,
+    s = re.sub(r'(?<=[{,\n])\s*(\w+)\s*:', r' "\1":', s)
+    return s
+
+
 def _parse_json_response(text: str) -> dict:
-    """Parse JSON from LLM response, handling common LLM quirks."""
+    """Parse JSON from LLM response with aggressive fallback chain."""
+    # Step 0: strip markdown fences
     cleaned = text.strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
+
+    # Step 1: try direct parse
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError:
         pass
-    # Retry with strict=False (allows control chars inside strings)
+
+    # Step 2: strict=False (allows control chars in strings)
     try:
         return json.loads(cleaned, strict=False)
     except json.JSONDecodeError:
         pass
-    # Last resort: strip all control chars except newlines between keys,
-    # then parse with strict=False
-    sanitized = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
-    return json.loads(sanitized, strict=False)
+
+    # Step 3: extract outermost JSON object
+    extracted = _extract_json_object(cleaned)
+    try:
+        return json.loads(extracted, strict=False)
+    except json.JSONDecodeError:
+        pass
+
+    # Step 4: structural repairs + extract
+    repaired = _repair_json(extracted)
+    return json.loads(repaired, strict=False)
+
+
+_MAX_RETRIES = 2
+
+
+async def _run_with_retry(agent: Agent, prompt: str, label: str = "call") -> dict:
+    """Run agent and parse JSON response, retrying on parse failures."""
+    last_error = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        result = await agent.run(prompt)
+        try:
+            return _parse_json_response(result.output)
+        except (json.JSONDecodeError, ValueError) as exc:
+            last_error = exc
+            snippet = result.output[:200].replace("\n", " ")
+            _log(
+                f"    [yellow]⟳ {label} JSON parse failed (attempt {attempt}/{_MAX_RETRIES}): "
+                f"{exc}[/yellow]"
+            )
+            _log(f"      [dim]Output started with: {snippet}…[/dim]")
+    raise last_error  # type: ignore[misc]
 
 
 async def _process_batch(
@@ -153,8 +207,7 @@ async def _process_batch(
 ) -> MiniSummary:
     """Run the mini-summary agent on a single batch of articles."""
     prompt = f"Batch {batch_index}:\n\n" + _build_articles_prompt(articles)
-    result = await agent.run(prompt)
-    data = _parse_json_response(result.output)
+    data = await _run_with_retry(agent, prompt, label=f"Batch {batch_index}")
     return MiniSummary.model_validate(data)
 
 
@@ -193,8 +246,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
             agent = create_synthesizer_agent(settings, system_prompt=SYNTHESIZER_PROMPT)
             prompt = _build_articles_prompt(articles)
             _log("  [dim]Running single-pass synthesis…[/dim]")
-            result = await agent.run(prompt)
-            data = _parse_json_response(result.output)
+            data = await _run_with_retry(agent, prompt, label="Single-pass")
             data.setdefault("report_date", today.isoformat())
             report = DailyGlobalReport.model_validate(data)
         else:
@@ -258,8 +310,7 @@ async def run_synthesizer(settings: Settings, target_date: date | None = None) -
 
             final_agent = create_synthesizer_agent(settings, system_prompt=SYNTHESIZER_PROMPT)
             _log("  [dim]Running final synthesis pass…[/dim]")
-            result = await final_agent.run(combined_prompt)
-            data = _parse_json_response(result.output)
+            data = await _run_with_retry(final_agent, combined_prompt, label="Final pass")
             data.setdefault("report_date", today.isoformat())
             report = DailyGlobalReport.model_validate(data)
 
